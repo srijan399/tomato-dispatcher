@@ -1,0 +1,38 @@
+[project]
+name = "tomato-dispatcher"
+version = "0.1.0"
+description = "Order dispatch and live delivery tracking backend for Tomato"
+readme = "README.md"
+authors = [
+    { name = "srijan399", email = "srijansarkar2705@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.168.4",
+    "pydantic-settings>=2.16.4",
+    "uvicorn[standard]>=0.58.0",
+]
+
+[tool.uv.build-backend]
+module-name = "backend"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.8",
+]
+
+[tool.ruff]
+line-length = 88 # Line length
+target-version = "py312" # Python target
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"] # Common lint rules
+
+[tool.ruff.format]
+quote-style = "double" # Double quotes
+indent-style = "space" # Space indentation
