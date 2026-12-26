@@ -32,12 +32,37 @@ def verify(client: httpx.Client):
         },
     )
     assert batch.status_code == 201
+    actors = batch.json()
     for role in ("rider", "restaurant", "customer"):
-        actor = batch.json()[role + "s"][0]
+        actor = actors[role + "s"][0]
         headers = {"Authorization": f"Bearer {actor['token']}"}
         me = client.get("/api/actors/me", headers=headers).raise_for_status()
         assert me.json() == {"id": actor["id"], "role": role}
     print("HTTPS: evaluation actors and bearer authentication OK", flush=True)
+
+    checkout = {
+        "restaurant_id": actors["restaurants"][0]["id"],
+        "total": 1299,
+        "dropoff": {"lat": 12.923, "lng": 77.601},
+    }
+    headers = {
+        "Authorization": f"Bearer {actors['customers'][0]['token']}",
+        "Idempotency-Key": "probe-checkout",
+    }
+    first = client.post("/api/orders", headers=headers, json=checkout)
+    retry = client.post("/api/orders", headers=headers, json=checkout)
+    assert first.status_code == retry.status_code == 201
+    order = first.json()
+    assert order == {"id": order["id"], "status": "PLACED", "total": 1299}
+    assert retry.json() == order
+    location = f"/api/orders/{order['id']}"
+    assert first.headers["location"] == retry.headers["location"] == location
+    conflict = client.post(
+        "/api/orders", headers=headers, json=checkout | {"total": 1300}
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+    print("HTTPS: order creation, replay and conflict OK", flush=True)
 
     arrivals = []
     with client.stream("GET", "/_probe") as response:

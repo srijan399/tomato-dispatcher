@@ -127,9 +127,10 @@ The deployment check prints output like this. Event times and versions can vary.
 ```text
 HTTPS: health, docs and OpenAPI OK
 HTTPS: evaluation actors and bearer authentication OK
-+0.00s data: tomato_test PostGIS 3.5.2 migration 002
-+1.01s data: tomato_test PostGIS 3.5.2 migration 002
-+2.01s data: tomato_test PostGIS 3.5.2 migration 002
+HTTPS: order creation, replay and conflict OK
++0.00s data: tomato_test PostGIS 3.5.2 migration 004
++1.01s data: tomato_test PostGIS 3.5.2 migration 004
++2.01s data: tomato_test PostGIS 3.5.2 migration 004
 PASS: worker, migrated PostGIS and incremental SSE over HTTPS
 ```
 
@@ -338,3 +339,121 @@ The following example abbreviates IDs and tokens.
   "customers": [{"id": "...", "token": "..."}]
 }
 ```
+
+## Order model and placement history
+
+Migration 003 creates `orders` and `order_status_history`. The
+[order endpoint](src/backend/order_api.py) uses the model and placement
+helper in [orders.py](src/backend/orders.py).
+
+A new order accepts the restaurant UUID, a total and drop-off coordinates.
+This example shows the input to `NewOrder`.
+
+```json
+{
+  "restaurant_id": "550e8400-e29b-41d4-a716-446655440000",
+  "total": 1299,
+  "dropoff": {"lat": 12.923, "lng": 77.601}
+}
+```
+
+- Money uses positive integer minor units in one currency. For a currency with
+  two decimal places, 1299 means 12.99. Payment amounts must use the same unit.
+  The input model rejects floats, strings, booleans and values above 2^63 − 1.
+- The API takes the customer ID from the verified token. PostgreSQL
+  enforces the roles of both actors. It copies the restaurant's pickup location
+  and stores the drop-off on the order, so restaurant edits preserve past trips.
+- A new order starts in `PLACED`. A database trigger writes the first event
+  with the customer ID and creation timestamp in the same transaction.
+  The placement helper leaves commit or rollback to the caller.
+
+### Create an order
+
+Send `POST /api/orders` with a customer bearer token, the JSON body above and
+one `Idempotency-Key` header. Choose 1–255 visible ASCII characters without
+spaces. Use a fresh key for each checkout. The server derives the customer
+from the token and sets the initial status.
+
+A successful request returns `201 Created` with `Location: /api/orders/{id}`.
+Order retrieval is planned for task 3.4.
+
+```json
+{"id":"cf26e144-1a91-4314-ad04-71da58ce69fb","status":"PLACED","total":1299}
+```
+
+Migration 004 stores the key per customer and saves the original response in
+the same PostgreSQL transaction as the order and its first history entry.
+If a response gets lost, retry with the same key and order. The API returns
+the original `201`, body and location even if the order has since progressed.
+A failed transaction leaves the key available for a retry.
+
+| Status | Reason |
+| --- | --- |
+| 400 | Malformed JSON or duplicate key headers |
+| 401 | Missing or invalid token |
+| 403 | The actor is not a customer |
+| 404 | No restaurant matches the ID |
+| 409 | `IDEMPOTENCY_KEY_REUSED` because the same customer's key was used with different validated input |
+| 422 | Missing or invalid key, invalid fields or extra fields |
+
+Run `make migrate` and `TOMATO_EVAL_ENABLED=true make run` locally. In a second
+terminal, run this from the repository root. It creates evaluation actors
+and one order in the development database. For a disposable run use
+`make deploy-check` instead.
+
+```sh
+uv run --locked python - <<'PY'
+import httpx
+
+with httpx.Client(base_url="http://127.0.0.1:8000") as client:
+    actors = client.post("/api/eval/actors", json={
+        "riders": 1, "restaurants": 1, "customers": 1,
+        "near": {"lat": 12.97, "lng": 77.59}, "rider_capacity": 2,
+    }).raise_for_status().json()
+    headers = {
+        "Authorization": f"Bearer {actors['customers'][0]['token']}",
+        "Idempotency-Key": "checkout-123",
+    }
+    for total in (1299, 1299, 1300):
+        response = client.post("/api/orders", headers=headers, json={
+            "restaurant_id": actors["restaurants"][0]["id"],
+            "total": total, "dropoff": {"lat": 12.923, "lng": 77.601},
+        })
+        print(response.status_code, response.headers.get("location"), response.json())
+PY
+```
+
+Expect two `201` responses with the same order ID and location followed by
+`409 IDEMPOTENCY_KEY_REUSED`. Run `make migrate-test` and
+`uv run --locked pytest -q tests/test_order_creation.py` for the endpoint tests.
+
+### Verify placement without keeping test data
+
+Run `make migrate`, then paste the following block into a WSL terminal from the
+repository root. It creates two temporary actor records and a single order,
+displays the joined result, then rolls back all three records and the event.
+
+```sh
+docker compose exec -T db psql -X -U tomato -d tomato -v ON_ERROR_STOP=1 <<'SQL'
+BEGIN;
+INSERT INTO actors (role) VALUES ('customer') RETURNING id AS customer_id \gset
+INSERT INTO actors (role, lat, lng)
+VALUES ('restaurant', 12.97, 77.59) RETURNING id AS restaurant_id \gset
+
+INSERT INTO orders (customer_id, restaurant_id, total, dropoff_lat, dropoff_lng)
+VALUES (:'customer_id', :'restaurant_id', 1299, 12.923, 77.601)
+RETURNING id AS order_id \gset
+
+SELECT o.status, o.total, ST_AsText(o.pickup) AS pickup,
+       ST_AsText(o.dropoff) AS dropoff, h.status AS first_event,
+       h.actor_id = o.customer_id AS placed_by_customer
+FROM orders o JOIN order_status_history h ON h.order_id = o.id
+WHERE o.id = :'order_id';
+ROLLBACK;
+SQL
+```
+
+Expect one row with status and first event both `PLACED`, total `1299`,
+`placed_by_customer` equal to `t`, and the two points in longitude-latitude
+order. The last line is `ROLLBACK`. For the automated checks, run
+`make migrate-test` then `uv run --locked pytest -q tests/test_orders.py`.
