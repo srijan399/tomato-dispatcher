@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    environment:
+      POSTGRES_DB: tomato
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      TOMATO_DB_PASSWORD: ${TOMATO_DB_PASSWORD:?}
+    ports: ["127.0.0.1:${TOMATO_DB_PORT:-55432}:5432"]
+    volumes:
+      - db-data:/var/lib/postgresql/data
+      - ./docker/20-app.sql:/docker-entrypoint-initdb.d/20-app.sql:ro
+    healthcheck: &db-health
+      test: >-
+        PGPASSWORD="$$TOMATO_DB_PASSWORD" psql -X -w -h 127.0.0.1
+        -U tomato -d "$$POSTGRES_DB" -c 'SELECT PostGIS_Version()' >/dev/null
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
+  db-test:
+    image: postgis/postgis:17-3.5
+    profiles: [test]
+    environment:
+      POSTGRES_DB: tomato_test
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      TOMATO_DB_PASSWORD: ${TOMATO_DB_PASSWORD:?}
+    ports: ["127.0.0.1:${TOMATO_TEST_DB_PORT:-55433}:5432"]
+    volumes:
+      - ./docker/20-app.sql:/docker-entrypoint-initdb.d/20-app.sql:ro
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck: *db-health
+
+  dbmate:
+    image: ghcr.io/amacneil/dbmate:2.28.0
+    profiles: [tools]
+    environment:
+      PGPASSWORD: ${TOMATO_DB_PASSWORD:?}
+      DBMATE_NO_DUMP_SCHEMA: "true"
+    volumes:
+      - ./migrations:/db/migrations:ro
+
+volumes:
+  db-data:
