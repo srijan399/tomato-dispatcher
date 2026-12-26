@@ -1,8 +1,15 @@
+from secrets import token_hex
+
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from backend.config import Settings
 from backend.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def signing_key(monkeypatch):
+    monkeypatch.setenv("TOMATO_JWT_SECRET", token_hex(32))
 
 
 @pytest.fixture

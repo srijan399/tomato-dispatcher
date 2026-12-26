@@ -4,11 +4,15 @@ from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
-class Settings(BaseSettings):
+class FeatureFlags(BaseSettings):
     model_config = SettingsConfigDict(
         env_prefix="TOMATO_", env_file=".env", extra="ignore", hide_input_in_errors=True
     )
 
+    eval_enabled: bool = False
+
+
+class Settings(FeatureFlags):
     db_host: str = Field(default="127.0.0.1", min_length=1)
     db_port: int = Field(default=55432, ge=1, le=65535)
     db_name: str = Field(default="tomato", min_length=1)
@@ -18,6 +22,9 @@ class Settings(BaseSettings):
         "prefer"
     )
     test_db_port: int = Field(default=55433, ge=1, le=65535)
+
+    jwt_secret: SecretStr = Field(min_length=32)
+    jwt_ttl_seconds: int = Field(default=3600, gt=0)
 
     cors_origins: list[str] = Field(default_factory=list)
 

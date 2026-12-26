@@ -37,11 +37,17 @@ class Actor(BaseModel):
         return self
 
 
+async def insert_actors(conn: AsyncConnection, actors: list[Actor]) -> None:
+    async with conn.cursor() as cursor:
+        await cursor.executemany(
+            "INSERT INTO actors (id, role, capacity, lat, lng) "
+            "VALUES (%s, %s, %s, %s, %s)",
+            ((a.id, a.role.value, a.capacity, a.lat, a.lng) for a in actors),
+        )
+
+
 async def insert_actor(conn: AsyncConnection, actor: Actor) -> None:
-    await conn.execute(
-        "INSERT INTO actors (id, role, capacity, lat, lng) VALUES (%s, %s, %s, %s, %s)",
-        (actor.id, actor.role.value, actor.capacity, actor.lat, actor.lng),
-    )
+    await insert_actors(conn, [actor])
 
 
 async def get_actor(conn: AsyncConnection, actor_id: UUID) -> Actor | None:

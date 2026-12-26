@@ -9,14 +9,16 @@ with Compose v2 or later, Make and OpenSSL. For Docker Desktop, start the
 engine and enable integration with your WSL distribution.
 
 On a **fresh checkout**, generate local credentials once. This command leaves
-a nonempty `.env` untouched. If you already have settings there, add the two
-missing password values yourself using separate runs of `openssl rand -hex 24`.
+a nonempty `.env` untouched. If you already have settings there, add any missing
+values from `.env.example`. Generate the signing secret separately with
+`openssl rand -hex 32`.
 
 ```sh
 if [ ! -s .env ]; then
     (umask 077
      printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
-     printf 'TOMATO_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)") > .env
+     printf 'TOMATO_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)"
+     printf 'TOMATO_JWT_SECRET=%s\n' "$(openssl rand -hex 32)") > .env
     chmod 600 .env
 fi
 make db-up
@@ -124,6 +126,7 @@ The deployment check prints output like this. Event times and versions can vary.
 
 ```text
 HTTPS: health, docs and OpenAPI OK
+HTTPS: evaluation actors and bearer authentication OK
 +0.00s data: tomato_test PostGIS 3.5.2 migration 002
 +1.01s data: tomato_test PostGIS 3.5.2 migration 002
 +2.01s data: tomato_test PostGIS 3.5.2 migration 002
@@ -262,3 +265,76 @@ uv run --locked pytest -q tests/test_middleware.py tests/test_actors.py
 Expect a UUID primary key, role and field checks, and a generated
 `geography(Point,4326)` column. The tests insert actors in rolled-back
 transactions and exercise invalid data through Python and SQL.
+
+## Bearer authentication
+
+Set `TOMATO_JWT_SECRET` to an independent random value of at least 32 characters.
+Use the same secret across API processes. Changing it invalidates previously
+issued tokens. `TOMATO_JWT_TTL_SECONDS` defaults to 3600.
+
+`GET /api/actors/me` takes `Authorization: Bearer <token>` and returns only
+the caller's `id` and `role` with HTTP 200. In Swagger UI, use **Authorize**
+and enter the token alone. Missing, invalid, expired or stale credentials
+return 401 with a Bearer challenge. Use this unauthenticated request to check it.
+
+```sh
+curl -i http://127.0.0.1:8000/api/actors/me
+```
+
+Protected handlers use `CurrentActor` to load the identity. Use
+`require_roles(...)` for permitted roles and `require_owner(actor, owner_id)`
+with the trusted resource owner ID. Both authorization failures return 403.
+Admin access must be granted explicitly. The health and documentation routes
+remain public.
+
+## Evaluation actor hook
+
+`POST /api/eval/actors` is an unauthenticated setup hook for the evaluator.
+It creates database records and returns usable tokens. Leave it disabled
+outside isolated evaluation environments. With the default
+`TOMATO_EVAL_ENABLED=false`, the route is absent from OpenAPI and returns 404.
+Restart the API after changing this setting.
+
+To try it locally, run `make migrate`, then `TOMATO_EVAL_ENABLED=true make run`.
+In a second terminal run the following from the repository root. It verifies
+each token without printing it.
+
+```sh
+uv run --locked python - <<'PY'
+import httpx
+
+with httpx.Client(base_url="http://127.0.0.1:8000") as client:
+    response = client.post("/api/eval/actors", json={
+        "riders": 1, "restaurants": 1, "customers": 1,
+        "near": {"lat": 12.97, "lng": 77.59}, "rider_capacity": 2,
+    })
+    response.raise_for_status()
+    print(response.status_code)
+    for group, rows in response.json().items():
+        actor = rows[0]
+        headers = {"Authorization": f"Bearer {actor['token']}"}
+        identity = client.get("/api/actors/me", headers=headers).raise_for_status()
+        assert identity.json()["id"] == actor["id"]
+        print(group, identity.status_code, identity.json())
+PY
+```
+
+Expect HTTP 201 and three HTTP 200 responses. Each POST creates a new batch.
+For a disposable run, `make deploy-check` performs the same check over HTTPS
+in a temporary Docker project.
+
+Each count is a required integer from 0 to 1000. The optional positive
+`rider_capacity` defaults to 2. Restaurant pickup points use the supplied
+coordinates exactly. Rider locations require separate pings. A malformed
+JSON body returns 400. Invalid counts, coordinates, capacity and unknown
+fields such as `admins` return 422. No admin tokens are issued.
+
+The following example abbreviates IDs and tokens.
+
+```json
+{
+  "riders": [{"id": "...", "token": "...", "capacity": 2}],
+  "restaurants": [{"id": "...", "token": "..."}],
+  "customers": [{"id": "...", "token": "..."}]
+}
+```

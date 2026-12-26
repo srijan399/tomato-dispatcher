@@ -2,9 +2,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from backend.config import Settings
+from backend.auth import router as auth_router
+from backend.config import FeatureFlags, Settings
 from backend.database import create_pool
 from backend.errors import ERROR_RESPONSES, register_error_handlers
+from backend.evaluation import router as evaluation_router
 from backend.middleware import TomatoAPI
 
 
@@ -19,6 +21,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = TomatoAPI(lifespan=lifespan, responses=ERROR_RESPONSES)
     app.state.settings = settings
     register_error_handlers(app)
+    app.include_router(auth_router)
+    if (settings or FeatureFlags()).eval_enabled:
+        app.include_router(evaluation_router)
 
     @app.get("/")
     async def root():

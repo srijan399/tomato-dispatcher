@@ -20,6 +20,25 @@ def verify(client: httpx.Client):
     assert "/" in schema["paths"]
     print("HTTPS: health, docs and OpenAPI OK", flush=True)
 
+    assert client.get("/api/actors/me").status_code == 401
+    batch = client.post(
+        "/api/eval/actors",
+        json={
+            "riders": 1,
+            "restaurants": 1,
+            "customers": 1,
+            "near": {"lat": 12.97, "lng": 77.59},
+            "rider_capacity": 2,
+        },
+    )
+    assert batch.status_code == 201
+    for role in ("rider", "restaurant", "customer"):
+        actor = batch.json()[role + "s"][0]
+        headers = {"Authorization": f"Bearer {actor['token']}"}
+        me = client.get("/api/actors/me", headers=headers).raise_for_status()
+        assert me.json() == {"id": actor["id"], "role": role}
+    print("HTTPS: evaluation actors and bearer authentication OK", flush=True)
+
     arrivals = []
     with client.stream("GET", "/_probe") as response:
         response.raise_for_status()
@@ -66,6 +85,7 @@ def main():
             TOMATO_TEST_DB_PORT="0",
             TOMATO_DB_PASSWORD=secrets.token_hex(24),
             POSTGRES_PASSWORD=secrets.token_hex(24),
+            TOMATO_JWT_SECRET=secrets.token_hex(32),
             CHECK_CERTS=certs,
         )
 
