@@ -2,7 +2,7 @@
 services:
   api:
     image: tomato-dispatcher:local
-    command: uvicorn probe:app --host 0.0.0.0 --port 8000
+    command: uvicorn probe:app --no-access-log --host 0.0.0.0 --port 8000
     environment: &probe-db
       TOMATO_DB_HOST: db-test
       TOMATO_DB_PORT: 5432

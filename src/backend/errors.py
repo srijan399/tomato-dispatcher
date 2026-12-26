@@ -97,7 +97,7 @@ _PUBLIC_HEADERS = {
 }
 
 
-def _response(
+def error_response(
     status: int, error: ErrorBody, headers: Mapping[str, str] | None = None
 ) -> JSONResponse:
     return JSONResponse(
@@ -120,7 +120,7 @@ def _http_response(status_code: int, headers: Mapping[str, str] | None = None):
         code, message = status.name, status.phrase
     except ValueError:
         code, message = f"HTTP_{status_code}", "Request failed"
-    return _response(
+    return error_response(
         status_code, ErrorBody(code=code, message=message, details=[]), headers
     )
 
@@ -129,11 +129,11 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):
         if isinstance(exc.__cause__, JSONDecodeError):
-            return _response(
+            return error_response(
                 400,
                 ErrorBody(code="MALFORMED_JSON", message="Malformed JSON", details=[]),
             )
-        return _response(
+        return error_response(
             422,
             ErrorBody(
                 code="VALIDATION_ERROR",
@@ -145,7 +145,7 @@ def register_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(HTTPException)
     async def http_error(request: Request, exc: HTTPException):
         if isinstance(exc, APIError):
-            return _response(exc.status_code, exc.error, exc.headers)
+            return error_response(exc.status_code, exc.error, exc.headers)
         return _http_response(exc.status_code, exc.headers)
 
     @app.exception_handler(Exception)

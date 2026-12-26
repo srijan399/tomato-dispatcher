@@ -1,7 +1,7 @@
 .PHONY: run lint fix format check test
 
 run:
-	uv run uvicorn backend.main:app --reload
+	uv run uvicorn backend.main:app --reload --no-access-log
 
 lint:
 	uv run --locked ruff check .

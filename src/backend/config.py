@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,3 +18,22 @@ class Settings(BaseSettings):
         "prefer"
     )
     test_db_port: int = Field(default=55433, ge=1, le=65535)
+
+    cors_origins: list[str] = Field(default_factory=list)
+
+    @field_validator("cors_origins")
+    @classmethod
+    def validate_origins(cls, origins: list[str]) -> list[str]:
+        for origin in origins:
+            url = AnyHttpUrl(origin)
+            if (
+                url.username is not None
+                or url.password is not None
+                or url.path != "/"
+                or url.query is not None
+                or url.fragment is not None
+                or "*" in origin
+                or str(url).removesuffix("/") != origin
+            ):
+                raise ValueError("Use an exact HTTP or HTTPS origin without a path")
+        return origins

@@ -124,9 +124,9 @@ The deployment check prints output like this. Event times and versions can vary.
 
 ```text
 HTTPS: health, docs and OpenAPI OK
-+0.00s data: tomato_test PostGIS 3.5.2 migration 001
-+1.01s data: tomato_test PostGIS 3.5.2 migration 001
-+2.01s data: tomato_test PostGIS 3.5.2 migration 001
++0.00s data: tomato_test PostGIS 3.5.2 migration 002
++1.01s data: tomato_test PostGIS 3.5.2 migration 002
++2.01s data: tomato_test PostGIS 3.5.2 migration 002
 PASS: worker, migrated PostGIS and incremental SSE over HTTPS
 ```
 
@@ -203,3 +203,62 @@ For known client failures, raise `APIError` from `backend.errors` with a
 raw input or exception text. Run `make migrate-test` followed by
 `uv run --locked pytest -q tests/test_errors.py` to exercise the full
 contract with test-only routes.
+
+## Request IDs and CORS
+
+Every HTTP response includes a server-generated `X-Request-ID`. Use this UUID
+to find the matching JSON access log. It records the method, matched route
+template (or `unmatched`), status and elapsed milliseconds. The ID is also
+available to handlers as `request.state.request_id`. Caller-supplied IDs are
+ignored. The project launch commands disable duplicate raw URL access logs.
+
+No browser origins are allowed by default. To test an explicit origin, run
+the following in WSL after `make migrate`.
+
+```sh
+TOMATO_CORS_ORIGINS='["http://localhost:5173"]' make run
+```
+
+In another terminal, try a normal request and a preflight.
+
+```sh
+curl -i http://127.0.0.1:8000/missing
+curl -i -X OPTIONS http://127.0.0.1:8000/ \
+  -H 'Origin: http://localhost:5173' \
+  -H 'Access-Control-Request-Method: PATCH' \
+  -H 'Access-Control-Request-Headers: authorization,content-type,idempotency-key'
+```
+
+Expect a 404 with a request ID, then a 200 with the allowed origin and a
+different request ID. Changing the preflight origin to `https://unknown.test`
+returns a 400 JSON error with code `CORS_REJECTED`. A simple request from an
+unlisted origin can still reach the API. The browser receives no permission
+to read the response. CORS does not enforce resource permissions.
+
+## Actor identities
+
+Migration 002 adds one `actors` table. Each UUID has one role. Python validation
+and database constraints both enforce the role-specific fields.
+
+| Role | Required role-specific fields |
+| --- | --- |
+| `customer` | None |
+| `restaurant` | `lat` from −90 to 90 and `lng` from −180 to 180 |
+| `rider` | Positive integer `capacity` |
+| `admin` | None |
+
+Only riders can have capacity. Only restaurants can have pickup coordinates.
+PostGIS generates the pickup point from longitude and latitude. Moving rider
+locations will be recorded separately. This migration creates no accounts.
+The helpers in `src/backend/actors.py` use the caller's database transaction.
+
+```sh
+make migrate
+docker compose exec db psql -U tomato -d tomato -c '\d actors'
+make migrate-test
+uv run --locked pytest -q tests/test_middleware.py tests/test_actors.py
+```
+
+Expect a UUID primary key, role and field checks, and a generated
+`geography(Point,4326)` column. The tests insert actors in rolled-back
+transactions and exercise invalid data through Python and SQL.
