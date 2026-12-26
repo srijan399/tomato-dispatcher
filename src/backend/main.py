@@ -4,6 +4,7 @@ from fastapi import FastAPI
 
 from backend.config import Settings
 from backend.database import create_pool
+from backend.errors import ERROR_RESPONSES, register_error_handlers
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -14,7 +15,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             app.state.pool = pool
             yield
 
-    app = FastAPI(lifespan=lifespan)
+    app = FastAPI(lifespan=lifespan, responses=ERROR_RESPONSES)
+    register_error_handlers(app)
 
     @app.get("/")
     async def root():

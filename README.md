@@ -151,3 +151,55 @@ from the Docker image without sending a prompt or any order data.
 Expect `PASS: Groq authenticated, N models returned.` A 401 without a key
 confirms network reachability only and exits with an error. Verify model tool
 calling separately when implementing support. Keep the real key out of Git.
+
+## HTTP error contract
+
+JSON fields use snake_case. For errors, branch on `error.code` and the HTTP
+status. The message is for people and `details` is always an array.
+The OpenAPI schema at `/docs` uses `ErrorResponse` for 4XX and 5XX responses.
+
+With `make run` running, try these in a second terminal.
+
+```sh
+curl -i http://127.0.0.1:8000/missing
+curl -i -X POST http://127.0.0.1:8000/
+```
+
+The first request returns HTTP 404 with this body.
+
+```json
+{"error":{"code":"NOT_FOUND","message":"Not Found","details":[]}}
+```
+
+The second returns HTTP 405 with `METHOD_NOT_ALLOWED` and `Allow: GET`.
+The successful `GET /` response stays unchanged.
+
+| Condition | HTTP | Error code |
+| --- | --- | --- |
+| Malformed JSON on a JSON body endpoint | 400 | `MALFORMED_JSON` |
+| Known business conflict | 409 | A domain code such as `OFFER_EXPIRED` |
+| Parsed request fails validation | 422 | `VALIDATION_ERROR` |
+| Unexpected exception or invalid server response | 500 | `INTERNAL_SERVER_ERROR` |
+
+Validation returns all detected field errors together. A body field uses its
+name, nested fields use zero-based dot paths such as `items.0.quantity`, and
+other sources retain their prefix, such as `query.limit`.
+
+```json
+{
+  "error": {
+    "code": "VALIDATION_ERROR",
+    "message": "Request validation failed",
+    "details": [
+      {"field": "email", "message": "Field required"},
+      {"field": "items.0.quantity", "message": "Value is too small"}
+    ]
+  }
+}
+```
+
+For known client failures, raise `APIError` from `backend.errors` with a
+4xx status, stable code and safe public message. Never include credentials,
+raw input or exception text. Run `make migrate-test` followed by
+`uv run --locked pytest -q tests/test_errors.py` to exercise the full
+contract with test-only routes.
