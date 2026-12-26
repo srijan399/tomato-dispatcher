@@ -466,6 +466,24 @@ Run `make migrate-test`, then
 `uv run --locked pytest -q tests/test_order_creation.py tests/test_order_retrieval.py`
 to check both endpoints.
 
+### Order transition rules
+
+The [validator](src/backend/order_transitions.py) checks one proposed status
+change without writing to the database. The status endpoint is planned for 4.4.
+
+| From | To | Who can perform the change |
+| --- | --- | --- |
+| PLACED | ACCEPTED | The order's restaurant after successful payment |
+| ACCEPTED | READY | The order's restaurant |
+| READY | PICKED_UP | The assigned rider |
+| PICKED_UP | DELIVERED | The assigned rider |
+| PLACED | CANCELLED | The order's customer, its restaurant or an admin |
+| ACCEPTED or READY | CANCELLED | The order's restaurant or an admin |
+
+All other changes, including repeats, are invalid. DELIVERED and CANCELLED
+are terminal. Run `uv run --locked pytest -q tests/test_order_transitions.py`
+to verify the matrix without starting the database.
+
 ### Verify concurrent checkout retries
 
 Run the four PostgreSQL race tests against the disposable test database.
