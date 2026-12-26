@@ -8,17 +8,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.actors import Actor, Role, insert_actors
 from backend.auth import issue_token
+from backend.coordinates import Coordinates
 from backend.errors import ErrorResponse
 
 router = APIRouter(tags=["Evaluation"])
 Count = Annotated[int, Field(strict=True, ge=0, le=1000)]
-
-
-class Coordinates(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    lat: float = Field(strict=True, ge=-90, le=90)
-    lng: float = Field(strict=True, ge=-180, le=180)
 
 
 class ActorBatch(BaseModel):
