@@ -1,0 +1,45 @@
+import pytest
+from httpx import ASGITransport, AsyncClient
+
+from backend.config import Settings
+from backend.main import create_app
+
+
+@pytest.fixture
+def anyio_backend():
+    return "asyncio"
+
+
+@pytest.fixture
+async def app():
+    settings = Settings(
+        db_host="127.0.0.1",
+        db_name="tomato_test",
+        db_user="tomato",
+        db_sslmode="disable",
+    )
+    settings.db_port = settings.test_db_port
+    application = create_app(settings)
+    async with application.router.lifespan_context(application):
+        pool = application.state.pool
+        async with pool.connection() as conn:
+            cursor = await conn.execute("SELECT current_database(), current_user")
+            if await cursor.fetchone() != ("tomato_test", "tomato"):
+                pytest.fail("Expected the local tomato_test database and tomato role")
+        yield application
+    assert pool.closed
+
+
+@pytest.fixture
+async def client(app):
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as http:
+        yield http
+
+
+@pytest.fixture
+async def db(app):
+    async with app.state.pool.connection() as conn:
+        async with conn.transaction(force_rollback=True):
+            yield conn
