@@ -26,6 +26,9 @@ class Settings(FeatureFlags):
     jwt_secret: SecretStr = Field(min_length=32)
     jwt_ttl_seconds: int = Field(default=3600, gt=0)
 
+    webhook_secret: SecretStr = SecretStr("")
+    webhook_tolerance_seconds: int = Field(default=300, gt=0)
+
     cors_origins: list[str] = Field(default_factory=list)
 
     @field_validator("cors_origins")

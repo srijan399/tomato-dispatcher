@@ -1,5 +1,7 @@
 """Exercise the deployment over verified loopback HTTPS using a fresh database."""
 
+import hmac
+import json
 import os
 import secrets
 import ssl
@@ -7,9 +9,11 @@ import subprocess
 import tempfile
 from itertools import pairwise
 from pathlib import Path
-from time import monotonic
+from time import monotonic, time
 
 import httpx
+
+EVAL_WEBHOOK_SECRET = "whsec_aiopen_r2_test"
 
 
 def verify(client: httpx.Client):
@@ -74,6 +78,25 @@ def verify(client: httpx.Client):
     assert client.get(location).status_code == 401
     print("HTTPS: order retrieval and ownership checks OK", flush=True)
 
+    raw = json.dumps(
+        {
+            "id": "evt_probe",
+            "type": "payment.succeeded",
+            "data": {"order_id": order["id"], "amount": order["total"]},
+        }
+    ).encode()
+    t = int(time())
+    mac = hmac.digest(EVAL_WEBHOOK_SECRET.encode(), f"{t}.".encode() + raw, "sha256")
+    signed = {
+        "Content-Type": "application/json",
+        "X-Signature": f"t={t},v1={mac.hex()}",
+    }
+    url = "/api/payments/webhook"
+    assert client.post(url, headers=signed, content=raw + b" ").status_code == 401
+    assert client.post(url, headers=signed, content=raw).status_code == 200
+    assert client.post(url, headers=signed, content=raw).status_code == 409
+    print("HTTPS: signed payment, tampering and replay checks OK", flush=True)
+
     arrivals = []
     with client.stream("GET", "/_probe") as response:
         response.raise_for_status()
@@ -121,6 +144,7 @@ def main():
             TOMATO_DB_PASSWORD=secrets.token_hex(24),
             POSTGRES_PASSWORD=secrets.token_hex(24),
             TOMATO_JWT_SECRET=secrets.token_hex(32),
+            TOMATO_WEBHOOK_SECRET=EVAL_WEBHOOK_SECRET,
             CHECK_CERTS=certs,
         )
 

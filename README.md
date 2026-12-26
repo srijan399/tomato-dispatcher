@@ -10,7 +10,7 @@ engine and enable integration with your WSL distribution.
 
 On a **fresh checkout**, generate local credentials once. This command leaves
 a nonempty `.env` untouched. If you already have settings there, add any missing
-values from `.env.example`. Generate the signing secret separately with
+values from `.env.example`. Generate each signing secret separately with
 `openssl rand -hex 32`.
 
 ```sh
@@ -18,6 +18,7 @@ if [ ! -s .env ]; then
     (umask 077
      printf 'POSTGRES_PASSWORD=%s\n' "$(openssl rand -hex 24)"
      printf 'TOMATO_DB_PASSWORD=%s\n' "$(openssl rand -hex 24)"
+     printf 'TOMATO_WEBHOOK_SECRET=%s\n' "$(openssl rand -hex 32)"
      printf 'TOMATO_JWT_SECRET=%s\n' "$(openssl rand -hex 32)") > .env
     chmod 600 .env
 fi
@@ -129,9 +130,10 @@ HTTPS: health, docs and OpenAPI OK
 HTTPS: evaluation actors and bearer authentication OK
 HTTPS: order creation, replay and conflict OK
 HTTPS: order retrieval and ownership checks OK
-+0.00s data: tomato_test PostGIS 3.5.2 migration 004
-+1.01s data: tomato_test PostGIS 3.5.2 migration 004
-+2.01s data: tomato_test PostGIS 3.5.2 migration 004
+HTTPS: signed payment, tampering and replay checks OK
++0.00s data: tomato_test PostGIS 3.5.2 migration 005
++1.01s data: tomato_test PostGIS 3.5.2 migration 005
++2.01s data: tomato_test PostGIS 3.5.2 migration 005
 PASS: worker, migrated PostGIS and incremental SSE over HTTPS
 ```
 
@@ -519,3 +521,56 @@ Expect one row with status and first event both `PLACED`, total `1299`,
 `placed_by_customer` equal to `t`, and the two points in longitude-latitude
 order. The last line is `ROLLBACK`. For the automated checks, run
 `make migrate-test` then `uv run --locked pytest -q tests/test_orders.py`.
+
+## Signed payment webhook
+
+`POST /api/payments/webhook` takes JSON and one `X-Signature` header. The
+provider signs `<Unix seconds>.<exact body bytes>` with HMAC-SHA256. Send the
+hex digest as `t=<Unix seconds>,v1=<digest>`. No bearer token or extra
+idempotency header is required. Set `TOMATO_WEBHOOK_SECRET` to the provider
+key. The isolated Docker rehearsal uses the brief's public evaluation key
+`whsec_aiopen_r2_test`. Use a separate private value for development.
+`TOMATO_WEBHOOK_TOLERANCE_SECONDS` defaults to 300 in either direction.
+
+Send `payment.succeeded` with a unique event ID (1–255 visible ASCII characters
+without spaces), an order UUID and the exact total in integer minor units.
+The first success records the payment and returns `200 {"received":true}`.
+The order stays `PLACED` until the restaurant accepts it.
+
+| Status | Reason |
+| --- | --- |
+| 400 | Malformed JSON |
+| 401 | Missing, duplicate, invalid or expired signature |
+| 404 | Unknown order |
+| 409 | Duplicate event or payment, different amount, or order no longer PLACED |
+| 422 | Unsupported event type or invalid fields |
+| 503 | Webhook secret missing from the server |
+
+For a disposable end-to-end test run `make deploy-check`. To pay a fresh
+1299-unit order from the checkout example with your local server running,
+use the same `.env` as the server and run this from the repository root.
+
+```bash
+read -r -p "Order UUID: " order_id
+uv run --locked --env-file .env python - "$order_id" <<'PY'
+import hmac, json, os, sys, time, uuid
+import httpx
+
+raw = json.dumps({
+    "id": str(uuid.uuid4()), "type": "payment.succeeded",
+    "data": {"order_id": sys.argv[1], "amount": 1299},
+}).encode()
+t = int(time.time())
+key = os.environ["TOMATO_WEBHOOK_SECRET"].encode()
+mac = hmac.digest(key, f"{t}.".encode() + raw, "sha256").hex()
+headers = {"Content-Type": "application/json", "X-Signature": f"t={t},v1={mac}"}
+for body in (raw + b" ", raw, raw):
+    r = httpx.post("http://127.0.0.1:8000/api/payments/webhook",
+                   headers=headers, content=body)
+    print(r.status_code, r.json())
+PY
+```
+
+Expect `401` for the altered body, `200` for the signed body and `409` for
+the replay. Run `make migrate-test` then `uv run --locked pytest -q tests/payments`
+for the signature, validation and concurrent delivery cases.

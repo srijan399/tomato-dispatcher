@@ -5,6 +5,7 @@ services:
     command: uvicorn probe:app --no-access-log --host 0.0.0.0 --port 8000
     environment: &probe-db
       TOMATO_EVAL_ENABLED: "true"
+      TOMATO_WEBHOOK_SECRET: ${TOMATO_WEBHOOK_SECRET:?}
       TOMATO_JWT_SECRET: ${TOMATO_JWT_SECRET:?}
       TOMATO_DB_HOST: db-test
       TOMATO_DB_PORT: 5432

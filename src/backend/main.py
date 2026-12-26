@@ -9,6 +9,7 @@ from backend.errors import ERROR_RESPONSES, register_error_handlers
 from backend.evaluation import router as evaluation_router
 from backend.middleware import TomatoAPI
 from backend.order_api import router as order_router
+from backend.payments.api import router as payment_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -24,6 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_error_handlers(app)
     app.include_router(auth_router)
     app.include_router(order_router)
+    app.include_router(payment_router)
     if (settings or FeatureFlags()).eval_enabled:
         app.include_router(evaluation_router)
 

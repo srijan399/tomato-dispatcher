@@ -75,5 +75,10 @@ async def order_actors(app):
                    (SELECT id FROM orders WHERE customer_id = ANY(%s))""",
                 (ids,),
             )
+            await conn.execute(
+                """DELETE FROM payments WHERE order_id IN
+                   (SELECT id FROM orders WHERE customer_id = ANY(%s))""",
+                (ids,),
+            )
             await conn.execute("DELETE FROM orders WHERE customer_id = ANY(%s)", (ids,))
             await conn.execute("DELETE FROM actors WHERE id = ANY(%s)", (ids,))
