@@ -26,7 +26,7 @@ def verify(client: httpx.Client):
         json={
             "riders": 1,
             "restaurants": 1,
-            "customers": 1,
+            "customers": 2,
             "near": {"lat": 12.97, "lng": 77.59},
             "rider_capacity": 2,
         },
@@ -63,6 +63,16 @@ def verify(client: httpx.Client):
     assert conflict.status_code == 409
     assert conflict.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
     print("HTTPS: order creation, replay and conflict OK", flush=True)
+
+    for actor in (actors["customers"][0], actors["restaurants"][0]):
+        auth = {"Authorization": f"Bearer {actor['token']}"}
+        current = client.get(location, headers=auth)
+        assert current.status_code == 200
+        assert current.json() == order
+    other = {"Authorization": f"Bearer {actors['customers'][1]['token']}"}
+    assert client.get(location, headers=other).status_code == 403
+    assert client.get(location).status_code == 401
+    print("HTTPS: order retrieval and ownership checks OK", flush=True)
 
     arrivals = []
     with client.stream("GET", "/_probe") as response:

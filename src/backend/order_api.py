@@ -1,4 +1,4 @@
-"""Customer order creation and replay of successful responses."""
+"""Idempotent checkout and authorized order retrieval."""
 
 import json
 from hashlib import sha256
@@ -11,14 +11,14 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
 from backend.actors import Actor, Role
-from backend.auth import require_roles
+from backend.auth import require_owner, require_roles
 from backend.errors import APIError, ErrorResponse
-from backend.orders import NewOrder, OrderStatus, insert_order
+from backend.orders import NewOrder, OrderStatus, get_order, insert_order
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
 
 
-class OrderCreated(BaseModel):
+class OrderResponse(BaseModel):
     id: UUID
     status: OrderStatus
     total: int
@@ -34,7 +34,7 @@ def request_hash(draft: NewOrder) -> bytes:
 
 async def create_or_replay(
     conn: AsyncConnection, customer_id: UUID, key: str, draft: NewOrder
-) -> OrderCreated:
+) -> OrderResponse:
     fingerprint = request_hash(draft)
     identity = (customer_id, key)
     claim = await conn.execute(
@@ -65,7 +65,7 @@ async def create_or_replay(
                 "IDEMPOTENCY_KEY_REUSED",
                 "This key was already used for a different order",
             )
-        return OrderCreated.model_validate(saved[1])
+        return OrderResponse.model_validate(saved[1])
 
     restaurant = await conn.execute(
         "SELECT 1 FROM actors WHERE id = %s AND role = 'restaurant' FOR KEY SHARE",
@@ -75,7 +75,7 @@ async def create_or_replay(
         raise APIError(404, "RESTAURANT_NOT_FOUND", "Restaurant not found")
 
     order = await insert_order(conn, customer_id, draft)
-    result = OrderCreated(id=order.id, status=order.status, total=order.total)
+    result = OrderResponse(id=order.id, status=order.status, total=order.total)
     await conn.execute(
         """
         UPDATE order_creation_keys SET order_id = %s, response = %s
@@ -125,7 +125,7 @@ async def create_order(
             description="Use one key per checkout and reuse it for retries.",
         ),
     ],
-) -> OrderCreated:
+) -> OrderResponse:
     """Place an order. A matching retry returns the original PLACED response."""
     if len(request.headers.getlist("idempotency-key")) != 1:
         raise APIError(
@@ -136,3 +136,32 @@ async def create_order(
             result = await create_or_replay(conn, customer.id, key, draft)
     response.headers["Location"] = f"/api/orders/{result.id}"
     return result
+
+
+@router.get(
+    "/{id}",
+    responses={
+        401: {"model": ErrorResponse, "description": "Missing or invalid bearer token"},
+        403: {"model": ErrorResponse, "description": "No access to this order"},
+        404: {"model": ErrorResponse, "description": "Order not found"},
+        422: {"model": ErrorResponse, "description": "Invalid order UUID"},
+    },
+)
+async def read_order(
+    id: UUID,
+    request: Request,
+    actor: Annotated[
+        Actor, Depends(require_roles(Role.CUSTOMER, Role.RESTAURANT, Role.ADMIN))
+    ],
+) -> OrderResponse:
+    """Read the current order as its customer, its restaurant or an admin."""
+    async with request.app.state.pool.connection() as conn:
+        order = await get_order(conn, id)
+    if order is None:
+        raise APIError(404, "ORDER_NOT_FOUND", "Order not found")
+    if actor.role == Role.CUSTOMER:
+        require_owner(actor, order.customer_id)
+    elif actor.role == Role.RESTAURANT:
+        require_owner(actor, order.restaurant_id)
+
+    return OrderResponse(id=order.id, status=order.status, total=order.total)

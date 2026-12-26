@@ -6,7 +6,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from backend import order_api
-from backend.actors import Actor, Role, insert_actors
+from backend.actors import Role
 from backend.auth import issue_token
 
 pytestmark = pytest.mark.anyio
@@ -15,28 +15,14 @@ KEY = "checkout-123"
 
 
 @pytest.fixture
-async def buyers(app):
-    actors = [
-        Actor(role="customer"),
-        Actor(role="customer"),
-        Actor(role="restaurant", lat=12.97, lng=77.59),
-        Actor(role="rider", capacity=2),
-        Actor(role="admin"),
+def buyers(order_actors):
+    return [
+        order_actors["customer"],
+        order_actors["other_customer"],
+        order_actors["restaurant"],
+        order_actors["rider"],
+        order_actors["admin"],
     ]
-    async with app.state.pool.connection() as conn:
-        await insert_actors(conn, actors)
-    try:
-        yield actors
-    finally:
-        ids = [actor.id for actor in actors]
-        async with app.state.pool.connection() as conn:
-            await conn.execute(
-                """DELETE FROM order_status_history WHERE order_id IN
-                   (SELECT id FROM orders WHERE customer_id = ANY(%s))""",
-                (ids,),
-            )
-            await conn.execute("DELETE FROM orders WHERE customer_id = ANY(%s)", (ids,))
-            await conn.execute("DELETE FROM actors WHERE id = ANY(%s)", (ids,))
 
 
 @pytest.fixture

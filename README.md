@@ -128,6 +128,7 @@ The deployment check prints output like this. Event times and versions can vary.
 HTTPS: health, docs and OpenAPI OK
 HTTPS: evaluation actors and bearer authentication OK
 HTTPS: order creation, replay and conflict OK
+HTTPS: order retrieval and ownership checks OK
 +0.00s data: tomato_test PostGIS 3.5.2 migration 004
 +1.01s data: tomato_test PostGIS 3.5.2 migration 004
 +2.01s data: tomato_test PostGIS 3.5.2 migration 004
@@ -375,7 +376,7 @@ spaces. Use a fresh key for each checkout. The server derives the customer
 from the token and sets the initial status.
 
 A successful request returns `201 Created` with `Location: /api/orders/{id}`.
-Order retrieval is planned for task 3.4.
+Follow that URL with a bearer token to read the current order.
 
 ```json
 {"id":"cf26e144-1a91-4314-ad04-71da58ce69fb","status":"PLACED","total":1299}
@@ -420,12 +421,48 @@ with httpx.Client(base_url="http://127.0.0.1:8000") as client:
             "total": total, "dropoff": {"lat": 12.923, "lng": 77.601},
         })
         print(response.status_code, response.headers.get("location"), response.json())
+        if response.status_code == 201:
+            location = response.headers["location"]
+
+    auth = {"Authorization": headers["Authorization"]}
+    current = client.get(location, headers=auth).raise_for_status()
+    print(current.status_code, current.json())
 PY
 ```
 
-Expect two `201` responses with the same order ID and location followed by
-`409 IDEMPOTENCY_KEY_REUSED`. Run `make migrate-test` and
-`uv run --locked pytest -q tests/test_order_creation.py` for the endpoint tests.
+Expect two `201` responses with the same order ID and location, then
+`409 IDEMPOTENCY_KEY_REUSED`. The final GET returns `200` with that order.
+
+### Read an order
+
+Send `GET /api/orders/{id}` with the order UUID and an `Authorization: Bearer <token>`
+header. Use the `Location` from a successful checkout as in the example above.
+The GET requires no body or idempotency key. The customer who placed the order,
+the restaurant receiving it and admins can read it. Riders have no read access
+yet. The API checks ownership against the stored order.
+
+A successful read returns `200 OK` and the current order summary. The total
+uses the same integer minor units as the creation request.
+
+```json
+{"id":"cf26e144-1a91-4314-ad04-71da58ce69fb","status":"PLACED","total":1299}
+```
+
+| Status | Error code | Reason |
+| --- | --- | --- |
+| 401 | `UNAUTHORIZED` | Missing, invalid or expired bearer token |
+| 403 | `FORBIDDEN` | Unrelated customer or restaurant, or a rider |
+| 404 | `ORDER_NOT_FOUND` | Unknown order UUID for an eligible role |
+| 422 | `VALIDATION_ERROR` | Invalid UUID in the path |
+
+If a successful POST response gets lost, resend the original checkout with
+its original key. The replay gives you the creation response and `Location`.
+GET that URL for the latest status. Repeated reads preserve the order and
+status history.
+
+Run `make migrate-test`, then
+`uv run --locked pytest -q tests/test_order_creation.py tests/test_order_retrieval.py`
+to check both endpoints.
 
 ### Verify concurrent checkout retries
 

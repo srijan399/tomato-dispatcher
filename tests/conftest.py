@@ -3,6 +3,7 @@ from secrets import token_hex
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from backend.actors import Actor, insert_actors
 from backend.config import Settings
 from backend.main import create_app
 
@@ -50,3 +51,29 @@ async def db(app):
     async with app.state.pool.connection() as conn:
         async with conn.transaction(force_rollback=True):
             yield conn
+
+
+@pytest.fixture
+async def order_actors(app):
+    actors = {
+        "customer": Actor(role="customer"),
+        "other_customer": Actor(role="customer"),
+        "restaurant": Actor(role="restaurant", lat=12.97, lng=77.59),
+        "other_restaurant": Actor(role="restaurant", lat=13.0, lng=77.6),
+        "rider": Actor(role="rider", capacity=2),
+        "admin": Actor(role="admin"),
+    }
+    async with app.state.pool.connection() as conn:
+        await insert_actors(conn, list(actors.values()))
+    try:
+        yield actors
+    finally:
+        ids = [actor.id for actor in actors.values()]
+        async with app.state.pool.connection() as conn:
+            await conn.execute(
+                """DELETE FROM order_status_history WHERE order_id IN
+                   (SELECT id FROM orders WHERE customer_id = ANY(%s))""",
+                (ids,),
+            )
+            await conn.execute("DELETE FROM orders WHERE customer_id = ANY(%s)", (ids,))
+            await conn.execute("DELETE FROM actors WHERE id = ANY(%s)", (ids,))
