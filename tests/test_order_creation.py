@@ -1,8 +1,11 @@
+import asyncio
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
+from backend import order_api
 from backend.actors import Actor, Role, insert_actors
 from backend.auth import issue_token
 
@@ -165,8 +168,6 @@ async def test_missing_or_wrong_restaurant(client, buyers, headers, payload):
 async def test_failure_after_insert_rolls_back(
     app, buyers, headers, payload, monkeypatch
 ):
-    from backend import order_api
-
     insert = order_api.insert_order
 
     async def failed_insert(*args, **kwargs):
@@ -200,3 +201,115 @@ async def test_openapi_order_contract(client):
     )
     assert "Location" in operation["responses"]["201"]["headers"]
     assert {"400", "401", "403", "404", "409", "422"} <= operation["responses"].keys()
+
+
+async def race_checkouts(client, requests, *, waiters, abort_first=False):
+    """Hold each new order open until other PostgreSQL sessions are blocked on it."""
+    insert = order_api.insert_order
+    contested_customers = set()
+
+    async def contested_insert(conn, customer_id, draft):
+        order = await insert(conn, customer_id, draft)
+        if abort_first and customer_id in contested_customers:
+            # The waiting retry now owns the key after the first writer rolled back.
+            return order
+
+        async with asyncio.timeout(5):
+            while True:
+                result = await conn.execute(
+                    """
+                    SELECT count(DISTINCT pid) FROM pg_locks
+                    WHERE NOT granted AND locktype = 'transactionid'
+                      AND transactionid = pg_current_xact_id()::xid
+                    """
+                )
+                if await result.fetchone() == (waiters,):
+                    break
+                await asyncio.sleep(0.01)
+
+        contested_customers.add(customer_id)
+        if abort_first:
+            raise RuntimeError("Simulated failure before commit")
+        return order
+
+    with patch.object(order_api, "insert_order", contested_insert):
+        async with asyncio.timeout(10), asyncio.TaskGroup() as group:
+            tasks = [
+                group.create_task(client.post(URL, headers=headers, json=body))
+                for headers, body in requests
+            ]
+    assert len(contested_customers) * (waiters + 1) == len(requests)
+    return [task.result() for task in tasks]
+
+
+async def assert_single_checkout(db, customer, response, total):
+    assert response.status_code == 201
+    body = response.json()
+    order_id = UUID(body["id"])
+    assert body == {"id": str(order_id), "status": "PLACED", "total": total}
+    assert response.headers["location"] == f"{URL}/{order_id}"
+
+    # Check independently so a duplicate without history or a key cannot hide in a join.
+    orders = await db.execute(
+        "SELECT id, status, total FROM orders WHERE customer_id = %s", (customer.id,)
+    )
+    assert await orders.fetchall() == [(order_id, "PLACED", total)]
+    history = await db.execute(
+        "SELECT order_id, status FROM order_status_history WHERE actor_id = %s",
+        (customer.id,),
+    )
+    assert await history.fetchall() == [(order_id, "PLACED")]
+    keys = await db.execute(
+        """SELECT idempotency_key, order_id, response FROM order_creation_keys
+           WHERE customer_id = %s""",
+        (customer.id,),
+    )
+    assert await keys.fetchall() == [(KEY, order_id, body)]
+
+
+async def test_concurrent_identical_retries(client, db, buyers, headers, payload):
+    requests = [(headers(), payload)] * 6
+    responses = await race_checkouts(client, requests, waiters=5)
+    first = responses[0]
+    await assert_single_checkout(db, buyers[0], first, payload["total"])
+    for retry in responses[1:]:
+        assert retry.status_code == 201
+        assert retry.json() == first.json()
+        assert retry.headers["location"] == first.headers["location"]
+
+
+async def test_concurrent_different_totals(client, db, buyers, headers, payload):
+    requests = [(headers(), payload), (headers(), payload | {"total": 1300})]
+    responses = await race_checkouts(client, requests, waiters=1)
+    assert sorted(r.status_code for r in responses) == [201, 409]
+    for (_, body), response in zip(requests, responses, strict=True):
+        if response.status_code == 201:
+            await assert_single_checkout(db, buyers[0], response, body["total"])
+        else:
+            assert response.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+
+
+async def test_concurrent_key_per_customer(client, db, buyers, headers, payload):
+    requests = [(headers(customer), payload) for customer in buyers[:2]] * 2
+    first, second, retry_first, retry_second = await race_checkouts(
+        client, requests, waiters=1
+    )
+    await assert_single_checkout(db, buyers[0], first, payload["total"])
+    await assert_single_checkout(db, buyers[1], second, payload["total"])
+    assert first.json()["id"] != second.json()["id"]
+    assert retry_first.status_code == retry_second.status_code == 201
+    assert retry_first.json() == first.json()
+    assert retry_second.json() == second.json()
+
+
+async def test_concurrent_retry_after_rollback(app, db, buyers, headers, payload):
+    requests = [(headers(), payload)] * 2
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://test") as client:
+        responses = await race_checkouts(client, requests, waiters=1, abort_first=True)
+        replay = await client.post(URL, headers=headers(), json=payload)
+    success, failure = sorted(responses, key=lambda r: r.status_code)
+    assert failure.status_code == 500
+    await assert_single_checkout(db, buyers[0], success, payload["total"])
+    assert replay.status_code == 201
+    assert replay.json() == success.json()

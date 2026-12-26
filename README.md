@@ -427,6 +427,31 @@ Expect two `201` responses with the same order ID and location followed by
 `409 IDEMPOTENCY_KEY_REUSED`. Run `make migrate-test` and
 `uv run --locked pytest -q tests/test_order_creation.py` for the endpoint tests.
 
+### Verify concurrent checkout retries
+
+Run the four PostgreSQL race tests against the disposable test database.
+
+```sh
+make migrate-test
+uv run --locked pytest -v tests/test_order_creation.py -k concurrent
+```
+
+The HTTPX requests run through FastAPI in one process. The tests hold a real
+order insert open until PostgreSQL reports the expected number of distinct
+sessions waiting on that transaction in `pg_locks`. The wait has a five-second
+deadline. Each test also queries the committed orders, history and keys
+from another connection.
+
+| Concurrent requests | Expected result |
+| --- | --- |
+| Six identical checkouts | Six 201 responses with one order ID, one location, one PLACED event and one saved result |
+| Two totals on the same key | One 201 for the winning total and one 409 |
+| Two customers each sending the same key twice | Two separate orders, one per customer, each with its own matching retry |
+| First writer fails after inserting the order | One simulated 500, one successful 201 and a matching replay |
+
+Run the file without `-k concurrent` to include the missing-key, validation,
+authorization and sequential replay cases.
+
 ### Verify placement without keeping test data
 
 Run `make migrate`, then paste the following block into a WSL terminal from the
