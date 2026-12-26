@@ -81,10 +81,13 @@ async def insert_order(
         return order
 
 
-async def get_order(conn: AsyncConnection, order_id: UUID) -> Order | None:
+async def get_order(
+    conn: AsyncConnection, order_id: UUID, *, for_update: bool = False
+) -> Order | None:
+    lock = " FOR UPDATE" if for_update else ""
     async with conn.cursor(row_factory=class_row(Order)) as cursor:
         await cursor.execute(
-            "SELECT " + _ORDER_FIELDS + " FROM orders WHERE id = %s", (order_id,)
+            "SELECT " + _ORDER_FIELDS + " FROM orders WHERE id = %s" + lock, (order_id,)
         )
         return await cursor.fetchone()
 
@@ -102,3 +105,20 @@ async def get_status_history(
             (order_id,),
         )
         return await cursor.fetchall()
+
+
+async def record_status(
+    conn: AsyncConnection, order_id: UUID, target: OrderStatus, actor_id: UUID
+) -> None:
+    """Update a locked order and copy the same timestamp to the history entry."""
+    await conn.execute(
+        """
+        WITH changed AS (
+            UPDATE orders SET status = %s, updated_at = statement_timestamp()
+            WHERE id = %s RETURNING id, status, updated_at
+        )
+        INSERT INTO order_status_history (order_id, status, actor_id, changed_at)
+        SELECT id, status, %s, updated_at FROM changed
+        """,
+        (target, order_id, actor_id),
+    )

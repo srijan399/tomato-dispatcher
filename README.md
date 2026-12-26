@@ -131,9 +131,10 @@ HTTPS: evaluation actors and bearer authentication OK
 HTTPS: order creation, replay and conflict OK
 HTTPS: order retrieval and ownership checks OK
 HTTPS: signed payment, tampering and replay checks OK
-+0.00s data: tomato_test PostGIS 3.5.2 migration 005
-+1.01s data: tomato_test PostGIS 3.5.2 migration 005
-+2.01s data: tomato_test PostGIS 3.5.2 migration 005
+HTTPS: unpaid acceptance blocked, paid order reached READY
++0.00s data: tomato_test PostGIS 3.5.2 migration 006
++1.01s data: tomato_test PostGIS 3.5.2 migration 006
++2.01s data: tomato_test PostGIS 3.5.2 migration 006
 PASS: worker, migrated PostGIS and incremental SSE over HTTPS
 ```
 
@@ -468,8 +469,32 @@ to check both endpoints.
 
 ### Order transition rules
 
-The [validator](src/backend/order_transitions.py) checks one proposed status
-change without writing to the database. The status endpoint is planned for 4.4.
+Send `POST /api/orders/{id}/status` with the order UUID, a bearer token and
+a JSON object containing only `status`. For a paid PLACED order, use its
+restaurant's token to submit `{"status":"ACCEPTED"}`. A successful change
+returns `200 OK` with the updated order.
+
+```json
+{"id":"cf26e144-1a91-4314-ad04-71da58ce69fb","status":"ACCEPTED","total":1299}
+```
+
+Run `make deploy-check` for a disposable checkout, signed payment and status
+changes through READY. To try one change locally with a paid order, use the
+restaurant token from the evaluation hook in Swagger or in this Bash example.
+
+```bash
+read -r -p "Paid order UUID: " order_id
+read -r -s -p "Restaurant token: " token
+echo
+curl -i "http://127.0.0.1:8000/api/orders/$order_id/status" \
+  -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+  -d '{"status":"ACCEPTED"}'
+unset token
+```
+
+The API locks the order before checking the [rules](src/backend/order_transitions.py).
+It reads payment and assignment records from PostgreSQL. Each successful
+update and its history event share a timestamp and commit together.
 
 | From | To | Who can perform the change |
 | --- | --- | --- |
@@ -481,8 +506,22 @@ change without writing to the database. The status endpoint is planned for 4.4.
 | ACCEPTED or READY | CANCELLED | The order's restaurant or an admin |
 
 All other changes, including repeats, are invalid. DELIVERED and CANCELLED
-are terminal. Run `uv run --locked pytest -q tests/test_order_transitions.py`
-to verify the matrix without starting the database.
+are terminal. Migration 006 stores one rider assignment per order. Tests
+seed these rows until Phase 6 implements offer acceptance. Reaching READY
+does not enqueue dispatch yet.
+
+| Status | Reason |
+| --- | --- |
+| 400 | Malformed JSON |
+| 401 | Missing or invalid bearer token |
+| 403 | Wrong role, owner or rider, or no active assignment |
+| 404 | Unknown order |
+| 409 | Illegal or repeated transition, or payment required before acceptance |
+| 422 | Invalid UUID, missing or unknown status, or extra fields |
+
+Run `uv run --locked pytest -q tests/test_order_transitions.py` for the matrix.
+Run `make migrate-test` then `uv run --locked pytest -q tests/test_order_status.py`
+for the endpoint, including concurrency and rollback.
 
 ### Verify concurrent checkout retries
 

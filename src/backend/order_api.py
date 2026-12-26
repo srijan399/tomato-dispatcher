@@ -1,4 +1,4 @@
-"""Idempotent checkout and authorized order retrieval."""
+"""Order creation, retrieval and status changes."""
 
 import json
 from hashlib import sha256
@@ -11,9 +11,10 @@ from psycopg.types.json import Jsonb
 from pydantic import BaseModel
 
 from backend.actors import Actor, Role
-from backend.auth import require_owner, require_roles
+from backend.auth import CurrentActor, require_owner, require_roles
 from backend.errors import APIError, ErrorResponse
-from backend.orders import NewOrder, OrderStatus, get_order, insert_order
+from backend.order_transitions import validate_transition
+from backend.orders import NewOrder, OrderStatus, get_order, insert_order, record_status
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])
 
@@ -165,3 +166,56 @@ async def read_order(
         require_owner(actor, order.restaurant_id)
 
     return OrderResponse(id=order.id, status=order.status, total=order.total)
+
+
+class StatusUpdate(BaseModel, extra="forbid"):
+    status: OrderStatus
+
+
+@router.post(
+    "/{id}/status",
+    responses={
+        400: {"model": ErrorResponse, "description": "Malformed JSON"},
+        401: {"model": ErrorResponse, "description": "Missing or invalid bearer token"},
+        403: {"model": ErrorResponse, "description": "Wrong role, owner or rider"},
+        404: {"model": ErrorResponse, "description": "Order not found"},
+        409: {
+            "model": ErrorResponse,
+            "description": "Invalid transition or unpaid order",
+        },
+        422: {"model": ErrorResponse, "description": "Invalid UUID or status body"},
+    },
+)
+async def change_status(
+    id: UUID, update: StatusUpdate, request: Request, actor: CurrentActor
+) -> OrderResponse:
+    """Change the order status and record the authenticated actor in its history."""
+    async with request.app.state.pool.connection() as conn:
+        order = await get_order(conn, id, for_update=True)
+        if order is None:
+            raise APIError(404, "ORDER_NOT_FOUND", "Order not found")
+
+        # A separate statement sees any payment committed while we waited for the lock.
+        paid = False
+        rider_id = None
+        if update.status == OrderStatus.ACCEPTED:
+            payment = await conn.execute(
+                "SELECT 1 FROM payments WHERE order_id = %s AND amount = %s",
+                (id, order.total),
+            )
+            paid = await payment.fetchone() is not None
+        if actor.role == Role.RIDER:
+            assignment = await conn.execute(
+                """SELECT rider_id FROM assignments
+                   WHERE order_id = %s AND released_at IS NULL FOR UPDATE""",
+                (id,),
+            )
+            if row := await assignment.fetchone():
+                rider_id = row[0]
+
+        validate_transition(
+            order, update.status, actor, paid=paid, assigned_rider_id=rider_id
+        )
+        await record_status(conn, id, update.status, actor.id)
+
+    return OrderResponse(id=id, status=update.status, total=order.total)

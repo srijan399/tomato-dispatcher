@@ -1,9 +1,11 @@
 from secrets import token_hex
+from uuid import uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
 
 from backend.actors import Actor, insert_actors
+from backend.auth import issue_token
 from backend.config import Settings
 from backend.main import create_app
 
@@ -61,6 +63,7 @@ async def order_actors(app):
         "restaurant": Actor(role="restaurant", lat=12.97, lng=77.59),
         "other_restaurant": Actor(role="restaurant", lat=13.0, lng=77.6),
         "rider": Actor(role="rider", capacity=2),
+        "other_rider": Actor(role="rider", capacity=2),
         "admin": Actor(role="admin"),
     }
     async with app.state.pool.connection() as conn:
@@ -82,3 +85,37 @@ async def order_actors(app):
             )
             await conn.execute("DELETE FROM orders WHERE customer_id = ANY(%s)", (ids,))
             await conn.execute("DELETE FROM actors WHERE id = ANY(%s)", (ids,))
+
+
+@pytest.fixture
+def auth(app, order_actors):
+    def headers(who="customer"):
+        token = issue_token(order_actors[who], app.state.settings)
+        return {"Authorization": f"Bearer {token}"}
+
+    return headers
+
+
+@pytest.fixture
+async def placed(client, auth, order_actors):
+    response = await client.post(
+        "/api/orders",
+        headers=auth() | {"Idempotency-Key": "read-test"},
+        json={
+            "restaurant_id": str(order_actors["restaurant"].id),
+            "total": 1299,
+            "dropoff": {"lat": 12.923, "lng": 77.601},
+        },
+    )
+    assert response.status_code == 201
+    return response
+
+
+@pytest.fixture
+async def paid(app, placed):
+    async with app.state.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO payments (event_id, order_id, amount) VALUES (%s, %s, %s)",
+            (str(uuid4()), placed.json()["id"], placed.json()["total"]),
+        )
+    return placed

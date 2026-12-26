@@ -2,34 +2,9 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from backend.auth import issue_token
 from backend.orders import get_order, get_status_history
 
 pytestmark = pytest.mark.anyio
-
-
-@pytest.fixture
-def auth(app, order_actors):
-    def headers(who="customer"):
-        token = issue_token(order_actors[who], app.state.settings)
-        return {"Authorization": f"Bearer {token}"}
-
-    return headers
-
-
-@pytest.fixture
-async def placed(client, auth, order_actors):
-    response = await client.post(
-        "/api/orders",
-        headers=auth() | {"Idempotency-Key": "read-test"},
-        json={
-            "restaurant_id": str(order_actors["restaurant"].id),
-            "total": 1299,
-            "dropoff": {"lat": 12.923, "lng": 77.601},
-        },
-    )
-    assert response.status_code == 201
-    return response
 
 
 @pytest.mark.parametrize("who", ["customer", "restaurant", "admin"])
@@ -100,20 +75,18 @@ async def test_repeated_reads_leave_order_and_history_unchanged(
     assert await get_status_history(db, order_id) == history
 
 
-async def test_read_current_state_after_lost_checkout_response(
-    client, auth, placed, app
-):
-    # Simulate a later state without using the phase 4 transition endpoint.
-    async with app.state.pool.connection() as conn:
-        await conn.execute(
-            "UPDATE orders SET status = 'ACCEPTED' WHERE id = %s",
-            (UUID(placed.json()["id"]),),
-        )
+async def test_read_current_state_after_lost_checkout_response(client, auth, paid):
+    accepted = await client.post(
+        paid.headers["location"] + "/status",
+        headers=auth("restaurant"),
+        json={"status": "ACCEPTED"},
+    )
+    assert accepted.status_code == 200
 
     # The caller has only its original request and never received the first response.
-    replay = await client.send(placed.request)
+    replay = await client.send(paid.request)
     assert replay.status_code == 201
-    assert replay.json() == placed.json()
+    assert replay.json() == paid.json()
     current = await client.get(replay.headers["location"], headers=auth())
     assert current.status_code == 200
     assert current.json() == replay.json() | {"status": "ACCEPTED"}

@@ -78,6 +78,12 @@ def verify(client: httpx.Client):
     assert client.get(location).status_code == 401
     print("HTTPS: order retrieval and ownership checks OK", flush=True)
 
+    status_url = location + "/status"
+    restaurant = {"Authorization": f"Bearer {actors['restaurants'][0]['token']}"}
+    unpaid = client.post(status_url, headers=restaurant, json={"status": "ACCEPTED"})
+    assert unpaid.status_code == 409
+    assert unpaid.json()["error"]["code"] == "PAYMENT_REQUIRED"
+
     raw = json.dumps(
         {
             "id": "evt_probe",
@@ -96,6 +102,13 @@ def verify(client: httpx.Client):
     assert client.post(url, headers=signed, content=raw).status_code == 200
     assert client.post(url, headers=signed, content=raw).status_code == 409
     print("HTTPS: signed payment, tampering and replay checks OK", flush=True)
+
+    for status in ("ACCEPTED", "READY"):
+        changed = client.post(status_url, headers=restaurant, json={"status": status})
+        assert changed.status_code == 200
+        assert changed.json() == order | {"status": status}
+    assert client.get(location, headers=headers).json()["status"] == "READY"
+    print("HTTPS: unpaid acceptance blocked, paid order reached READY", flush=True)
 
     arrivals = []
     with client.stream("GET", "/_probe") as response:
