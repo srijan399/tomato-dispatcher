@@ -139,6 +139,19 @@ def verify(client: httpx.Client):
     assert samples[-1].endswith(" pending=1 attempts=1"), "Expected one live offer"
     gaps = [b - a for a, b in pairwise(arrivals)]
     assert min(gaps) > 0.4, "SSE events arrived in a buffered burst"
+    offers_url = f"/api/riders/{rider['id']}/offers"
+    listing = client.get(offers_url, headers=rider_auth).raise_for_status().json()
+    (offer,) = listing["offers"]
+    assert listing == {
+        "offers": [{"order_id": order["id"], "offer_id": offer["offer_id"]}]
+    }
+    accept_url = f"{offers_url}/{offer['offer_id']}/accept"
+    accepted = client.post(accept_url, headers=rider_auth)
+    assert accepted.status_code == 200 and accepted.json() == offer
+    assert client.post(accept_url, headers=rider_auth).status_code == 409
+    assert client.get(offers_url, headers=rider_auth).json() == {"offers": []}
+    assert client.get(location, headers=headers).json()["status"] == "READY"
+    print("HTTPS: rider listed and accepted one offer, duplicate rejected", flush=True)
     cancel = {"status": "CANCELLED"}
     assert client.post(status_url, headers=restaurant, json=cancel).status_code == 200
     assert client.post(status_url, headers=restaurant, json=cancel).status_code == 409

@@ -8,7 +8,7 @@ from psycopg import AsyncConnection, OperationalError
 
 from backend.config import Settings
 from backend.database import create_pool
-from backend.dispatch.offers import reserve_nearest
+from backend.dispatch.offers import is_live, reserve_nearest
 from backend.orders import OrderStatus
 
 log = logging.getLogger("tomato.dispatch")
@@ -40,14 +40,14 @@ async def process_one(conn: AsyncConnection, radius_m: int) -> UUID | None:
         return order_id
 
     pending = await conn.execute(
-        """SELECT id, rider_id, expires_at, expires_at > clock_timestamp()
+        """SELECT id, rider_id, expires_at, clock_timestamp()
            FROM offers WHERE order_id = %s AND status = 'PENDING' FOR UPDATE""",
         (order_id,),
     )
     skip = None
     if previous := await pending.fetchone():
-        offer_id, rider_id, expires_at, live = previous
-        if live:
+        offer_id, rider_id, expires_at, checked_at = previous
+        if is_live(expires_at, checked_at):
             # An early wake-up must preserve the original deadline.
             await conn.execute(
                 "UPDATE dispatch_jobs SET due_at = %s WHERE order_id = %s",

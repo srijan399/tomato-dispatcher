@@ -99,8 +99,8 @@ and releases the locks, so a replacement worker can immediately retry.
 Migration 011 adds a unique index for pending offers per order. The primary
 key on `assignments.order_id` enforces one assignment per order. Migration
 012 defines the capacity check used by the [reservation code](src/backend/dispatch/offers.py).
-A reservation leaves the order READY. Listing and accepting offers are
-separate API tasks.
+A reservation leaves the order READY. See [rider offers](#rider-offers) for
+listing and acceptance.
 
 To inspect the queue and reservations, run this in PostgreSQL.
 
@@ -188,6 +188,7 @@ HTTPS: unpaid acceptance blocked, paid order reached READY
 +0.00s data: tomato_test PostGIS 3.5.2 migration 012 queued=1 nearby=1 pending=1 attempts=1
 +1.01s data: tomato_test PostGIS 3.5.2 migration 012 queued=1 nearby=1 pending=1 attempts=1
 +2.01s data: tomato_test PostGIS 3.5.2 migration 012 queued=1 nearby=1 pending=1 attempts=1
+HTTPS: rider listed and accepted one offer, duplicate rejected
 HTTPS: READY queued once, one live offer and cancellation verified
 PASS: worker, migrated PostGIS and incremental SSE over HTTPS
 ```
@@ -195,7 +196,8 @@ PASS: worker, migrated PostGIS and incremental SSE over HTTPS
 A separate probe reports the queue size, nearby riders, live offers and
 committed attempts every second. The first sample can arrive before the worker
 commits. The rehearsal repeats READY, verifies one queued job and one live
-offer by the third sample, then cancels the order.
+offer by the third sample, then lists and accepts it. It checks duplicate
+rejection before cancelling the order.
 The check reads three events through Nginx on a random loopback port and
 fails if they arrive together. Only the rehearsal mounts the probe code.
 The normal image runs the API as a non-root user on `PORT` (default 8000).
@@ -470,6 +472,68 @@ for ingestion, expiry, recovery, distance and tie tests. In `make deploy-check`,
 the separate probe uses the first queued order and reports `nearby=1` for its
 test rider without reserving a slot or changing the queue.
 
+## Rider offers
+
+Run `make migrate`, start the API and run `make worker` in another terminal.
+The [offer routes](src/backend/dispatch/api.py) use the rider's bearer token.
+Both path IDs are UUIDs. Neither request needs a body.
+
+### List live offers
+
+`GET /api/riders/{id}/offers` returns 200 with only that rider's pending,
+unexpired offers for unassigned READY orders. An empty list is `{"offers":[]}`.
+Reads leave the queue and offer history untouched. The optional `limit` defaults
+to 20 and accepts 1–100. Results use ascending offer UUID order. When more
+results exist, follow the `Link` header with `rel="next"` and its UUID `cursor`.
+Start a new poll without a cursor to include newly issued offers.
+
+```json
+{"offers":[{"offer_id":"596253be-7992-4e00-ba86-9806c2bf9bbc","order_id":"cf26e144-1a91-4314-ad04-71da58ce69fb"}]}
+```
+
+### Accept an offer
+
+`POST /api/riders/{id}/offers/{offerId}/accept` returns 200 with the selected
+`{"offer_id":"…","order_id":"…"}` pair. The API locks the job, order, offer and
+rider, then checks the PostgreSQL clock. At or after the 30-second deadline
+it returns 409 even when the worker is stopped. The worker later records
+EXPIRED and tries the next rider. If nobody qualifies, the two-second retry
+can consider the original rider again under a new offer ID.
+
+Acceptance converts one reservation into one assignment and deletes the
+job in a single transaction. It requires a fresh rider ping and available
+capacity after excluding the current reservation. The order stays READY
+until the assigned rider marks it PICKED_UP.
+
+For a local example, set `RIDER_ID` and `RIDER_TOKEN` from the same evaluation
+rider. Keep sending pings near a restaurant with a paid READY order.
+This example accepts the first live offer if one exists.
+
+```sh
+offers="http://127.0.0.1:8000/api/riders/$RIDER_ID/offers"
+auth="Authorization: Bearer $RIDER_TOKEN"
+page=$(curl -fsS -H "$auth" "$offers")
+printf '%s\n' "$page"
+offer_id=$(printf '%s' "$page" | jq -r '.offers[0].offer_id // empty')
+if [ -n "$offer_id" ]; then
+  curl -i -X POST -H "$auth" "$offers/$offer_id/accept"
+fi
+```
+
+| Status | Code | When |
+| --- | --- | --- |
+| 401 | `UNAUTHORIZED` | Missing or invalid bearer token |
+| 403 | `FORBIDDEN` | Wrong role, rider path or offer owner |
+| 404 | `OFFER_NOT_FOUND` | Unknown offer ID on acceptance |
+| 409 | `OFFER_EXPIRED` | Acceptance at or after the deadline |
+| 409 | `OFFER_NOT_PENDING` | Already accepted, cancelled or no longer READY |
+| 409 | `ASSIGNMENT_CONFLICT` | Offline rider, insufficient capacity or existing assignment |
+| 422 | `VALIDATION_ERROR` | Invalid UUID, cursor or limit |
+
+Run `make migrate-test` followed by `uv run --locked pytest -q tests/dispatch`
+for the database and API tests. `make deploy-check` exercises the full local
+HTTPS flow with an isolated database and a real worker.
+
 ## Order model and placement history
 
 Migration 003 creates `orders` and `order_status_history`. The
@@ -632,8 +696,8 @@ update and its history event share a timestamp and commit together.
 | ACCEPTED or READY | CANCELLED | The order's restaurant or an admin |
 
 All other changes, including repeats, are invalid. DELIVERED and CANCELLED
-are terminal. Migration 006 stores one rider assignment per order. Tests
-seed these rows until Phase 6 implements offer acceptance.
+are terminal. Migration 006 stores one rider assignment per order. The
+[accept endpoint](#accept-an-offer) writes the assignment before pickup.
 
 | Status | Reason |
 | --- | --- |
