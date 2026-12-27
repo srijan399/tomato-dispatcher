@@ -30,6 +30,10 @@ class Settings(FeatureFlags):
     webhook_tolerance_seconds: int = Field(default=300, gt=0)
     dispatch_radius_m: int = Field(default=5000, gt=0)
 
+    groq_api_key: SecretStr = Field(
+        default=SecretStr(""), validation_alias="GROQ_API_KEY"
+    )
+
     cors_origins: list[str] = Field(default_factory=list)
 
     @field_validator("cors_origins")
