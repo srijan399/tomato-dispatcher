@@ -23,6 +23,8 @@ jobs:
           echo "POSTGRES_PASSWORD=$(openssl rand -hex 24)" > .env
           echo "TOMATO_DB_PASSWORD=$(openssl rand -hex 24)" >> .env
       - run: make test
+      - name: Exercise concurrent dispatch through the HTTP API
+        run: make load-smoke
       - name: Stop the disposable database
         if: always()
         run: docker compose --profile test down
