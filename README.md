@@ -4,7 +4,7 @@ FastAPI backend for food delivery, from checkout to live rider tracking.
 
 ## Mandatory checklist
 
-**7/7 implemented · 557 tests passed locally.** The 100-rider, 300-order load test and public deployment are pending.
+**7/7 implemented · 565 tests passed locally.** In a local simulation, 100 riders completed 300 orders in 119.06 s with zero duplicate assignments or capacity violations. Public deployment is pending.
 
 | Requirement | How it works |
 | --- | --- |
@@ -54,4 +54,5 @@ The queue is a PostgreSQL table. The worker runs separately from HTTP requests. 
 | [migrations/](migrations/) · [docker/](docker/) | Versioned SQL · local database initialization and checks. |
 | [demo/](demo/) | Run `make demo` for the [local simulator](http://127.0.0.1:8010/demo/) and [OpenAPI docs](http://127.0.0.1:8010/docs). |
 | [tests/](tests/) · [.github/workflows/](.github/workflows/) | Feature and concurrency tests · CI checks. |
-| [deploy/](deploy/) | Docker, HTTPS and Groq connectivity checks. |
+| [load/](load/) | Isolated HTTP load and recovery checks via `make load-smoke`, `make load-test` and `make recovery-test`. |
+| [deploy/](deploy/) | Docker, HTTPS and Groq checks, plus the [Render Free](render.yaml) startup script. |
