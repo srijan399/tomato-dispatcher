@@ -8,7 +8,7 @@ from psycopg import AsyncConnection, OperationalError
 
 from backend.config import Settings
 from backend.database import create_pool
-from backend.locations.store import nearby_riders
+from backend.dispatch.offers import reserve_nearest
 from backend.orders import OrderStatus
 
 log = logging.getLogger("tomato.dispatch")
@@ -39,18 +39,36 @@ async def process_one(conn: AsyncConnection, radius_m: int) -> UUID | None:
         await conn.execute("DELETE FROM dispatch_jobs WHERE order_id = %s", (order_id,))
         return order_id
 
-    candidates = await nearby_riders(conn, order_id, radius_m)
-    # Until offer creation is implemented, even a match still needs dispatch.
+    pending = await conn.execute(
+        """SELECT id, rider_id, expires_at, expires_at > clock_timestamp()
+           FROM offers WHERE order_id = %s AND status = 'PENDING' FOR UPDATE""",
+        (order_id,),
+    )
+    skip = None
+    if previous := await pending.fetchone():
+        offer_id, rider_id, expires_at, live = previous
+        if live:
+            # An early wake-up must preserve the original deadline.
+            await conn.execute(
+                "UPDATE dispatch_jobs SET due_at = %s WHERE order_id = %s",
+                (expires_at, order_id),
+            )
+            return order_id
+        await conn.execute(
+            "UPDATE offers SET status = 'EXPIRED' WHERE id = %s", (offer_id,)
+        )
+        skip = rider_id
+
+    deadline = await reserve_nearest(conn, order_id, radius_m, skip)
     await conn.execute(
         """
         UPDATE dispatch_jobs
         SET attempts = attempts + 1,
-            due_at = clock_timestamp() + %s * interval '1 second'
+            due_at = COALESCE(%s, clock_timestamp() + %s * interval '1 second')
         WHERE order_id = %s
         """,
-        (RETRY_SECONDS, order_id),
+        (deadline, RETRY_SECONDS, order_id),
     )
-    log.debug("Order %s has %d nearby riders", order_id, len(candidates))
     return order_id
 
 

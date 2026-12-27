@@ -124,26 +124,28 @@ def verify(client: httpx.Client):
     duplicate = client.post(status_url, headers=restaurant, json={"status": "READY"})
     assert duplicate.status_code == 409
     arrivals = []
-    attempts = []
+    samples = []
     with client.stream("GET", "/_probe") as response:
         response.raise_for_status()
         assert response.headers["content-type"].startswith("text/event-stream")
         for line in response.iter_lines():
             if line.startswith("data: "):
                 assert " queued=1 nearby=1 " in line
-                attempts.append(int(line.split("attempts=")[1]))
+                samples.append(line)
                 arrivals.append(monotonic())
                 print(f"+{arrivals[-1] - arrivals[0]:.2f}s {line}", flush=True)
                 assert line.startswith("data: tomato_test PostGIS ")
     assert len(arrivals) == 3, "Expected three probe signals"
-    assert attempts[-1] > 0, "Dispatch worker did not process the queued order"
+    assert samples[-1].endswith(" pending=1 attempts=1"), "Expected one live offer"
     gaps = [b - a for a, b in pairwise(arrivals)]
     assert min(gaps) > 0.4, "SSE events arrived in a buffered burst"
     cancel = {"status": "CANCELLED"}
     assert client.post(status_url, headers=restaurant, json=cancel).status_code == 200
     assert client.post(status_url, headers=restaurant, json=cancel).status_code == 409
     assert client.get(location, headers=headers).json()["status"] == "CANCELLED"
-    print("HTTPS: READY queued once and cancellation verified", flush=True)
+    print(
+        "HTTPS: READY queued once, one live offer and cancellation verified", flush=True
+    )
     print("PASS: worker, migrated PostGIS and incremental SSE over HTTPS")
 
 

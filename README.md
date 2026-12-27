@@ -84,21 +84,36 @@ process a different order. A disconnect before commit rolls back the changes
 and releases the locks, so a replacement worker can immediately retry.
 
 - A job whose order has left READY or already has an assignment is removed.
-- For an unassigned READY order the worker checks nearby riders, increments
-  `attempts` and schedules the same job two seconds later. This keeps the
-  order pending until offer creation and capacity checks are wired in.
+- For an unassigned READY order, the worker considers online riders inside
+  the dispatch radius in distance order. It skips riders whose active
+  assignments and unexpired pending offers fill their capacity.
+- The worker locks the candidate's actor row, then checks location and capacity
+  again in a new SQL statement. This sees the previous worker's committed
+  reservation even when both workers initially saw one free slot.
+- A pending offer holds one slot for 30 seconds. The job is due again at the
+  offer deadline. An early wake-up preserves the deadline. At expiry the worker
+  keeps the old offer as history and skips that rider for the immediate search.
+  If nobody qualifies, the job retries in two seconds.
 - An idle worker releases its database connection before sleeping for 250 ms.
 
-To inspect the queue while a READY order is waiting, run this in PostgreSQL.
+Migration 011 adds a unique index for pending offers per order. The primary
+key on `assignments.order_id` enforces one assignment per order. Migration
+012 defines the capacity check used by the [reservation code](src/backend/dispatch/offers.py).
+A reservation leaves the order READY. Listing and accepting offers are
+separate API tasks.
+
+To inspect the queue and reservations, run this in PostgreSQL.
 
 ```sql
-SELECT order_id, attempts, due_at
-FROM dispatch_jobs
-ORDER BY due_at, order_id;
+SELECT j.order_id, j.attempts, j.due_at, f.rider_id, f.expires_at
+FROM dispatch_jobs j
+LEFT JOIN offers f ON f.order_id = j.order_id AND f.status = 'PENDING'
+ORDER BY j.due_at, j.order_id;
 ```
 
 The row remains present across retries. The attempt counter records committed
-searches. Cancellation removes the job. Use `make migrate-test` followed by
+searches. Cancellation invalidates the pending offer and removes the job.
+Use `make migrate-test` followed by
 `uv run --locked pytest -q tests/dispatch` for worker tests. The isolated
 `make deploy-check` command also runs the real worker with the API and probe.
 
@@ -170,16 +185,17 @@ HTTPS: order creation, replay and conflict OK
 HTTPS: order retrieval and ownership checks OK
 HTTPS: signed payment, tampering and replay checks OK
 HTTPS: unpaid acceptance blocked, paid order reached READY
-+0.00s data: tomato_test PostGIS 3.5.2 migration 010 queued=1 nearby=1 attempts=1
-+1.01s data: tomato_test PostGIS 3.5.2 migration 010 queued=1 nearby=1 attempts=1
-+2.01s data: tomato_test PostGIS 3.5.2 migration 010 queued=1 nearby=1 attempts=2
-HTTPS: READY queued once and cancellation verified
++0.00s data: tomato_test PostGIS 3.5.2 migration 012 queued=1 nearby=1 pending=1 attempts=1
++1.01s data: tomato_test PostGIS 3.5.2 migration 012 queued=1 nearby=1 pending=1 attempts=1
++2.01s data: tomato_test PostGIS 3.5.2 migration 012 queued=1 nearby=1 pending=1 attempts=1
+HTTPS: READY queued once, one live offer and cancellation verified
 PASS: worker, migrated PostGIS and incremental SSE over HTTPS
 ```
 
-A separate probe reports the queue size, nearby rider count and committed
-attempts every second. The rehearsal repeats READY, verifies that one job
-remains and that the worker has processed it, then cancels the order.
+A separate probe reports the queue size, nearby riders, live offers and
+committed attempts every second. The first sample can arrive before the worker
+commits. The rehearsal repeats READY, verifies one queued job and one live
+offer by the third sample, then cancels the order.
 The check reads three events through Nginx on a random loopback port and
 fails if they arrive together. Only the rehearsal mounts the probe code.
 The normal image runs the API as a non-root user on `PORT` (default 8000).
@@ -446,8 +462,8 @@ point saved on the order. It returns online riders within the inclusive
 radius, sorted by distance in metres and then rider UUID. Migration 010 adds
 a GiST index on the geography point for the `ST_DWithin` radius filter.
 Set `TOMATO_DISPATCH_RADIUS_M` to a positive whole number of metres.
-The default is 5000. These are proximity candidates. Phase 6 checks available
-capacity and makes offers.
+The default is 5000. The worker passes `available_only=True` to exclude full
+riders before taking locks. The default query returns all nearby online riders.
 
 Run `make migrate-test` then `uv run --locked pytest -q tests/locations`
 for ingestion, expiry, recovery, distance and tie tests. In `make deploy-check`,
@@ -637,7 +653,8 @@ for the endpoint, including concurrency and rollback.
 Send `{"status":"CANCELLED"}` to the same status endpoint with an authorized
 bearer token. The order's customer can cancel while PLACED. Its restaurant
 or an admin can cancel before pickup. Cancellation records the actor, releases
-any active assignment and removes pending dispatch work in one transaction.
+any active assignment, cancels any pending offer and removes the dispatch job
+in one transaction.
 The payment record stays intact. Refunds are outside this MVP. Repeating a
 successful cancellation returns `409 INVALID_TRANSITION`.
 

@@ -30,6 +30,9 @@ async def observe_queue():
                     SELECT pg_notify('probe', current_database() || ' PostGIS ' ||
                         postgis_lib_version() || ' migration ' || version ||
                         ' queued=' || %s::text || ' nearby=' || %s::text ||
+                        ' pending=' || (SELECT count(*) FROM offers
+                            WHERE status = 'PENDING'
+                            AND expires_at > statement_timestamp()) ||
                         ' attempts=' || %s::text)
                     FROM schema_migrations ORDER BY version DESC LIMIT 1
                     """,

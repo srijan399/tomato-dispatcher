@@ -31,16 +31,14 @@ async def test_empty_and_future_jobs(ready, db):
 
 
 @pytest.mark.parametrize("with_rider", [False, True])
-async def test_ready_job_retries_without_assigning(
-    ready, order_actors, db, with_rider, caplog
+async def test_ready_job_schedules_next_check_without_assigning(
+    ready, order_actors, db, with_rider
 ):
-    caplog.set_level("DEBUG", logger="tomato.dispatch")
     order = await get_order(db, ready)
     if with_rider:
         await upsert_location(db, order_actors["rider"].id, order.pickup)
     assert await process_one(db, 5000) == ready
     assert await job(db, ready) == (1, True)
-    assert f"has {int(with_rider)} nearby riders" in caplog.text
     assert await process_one(db, 5000) is None
     assert await get_order(db, ready) == order
     assigned = await db.execute(
@@ -52,7 +50,7 @@ async def test_ready_job_retries_without_assigning(
         (ready,),
     )
     assert await process_one(db, 5000) == ready
-    assert await job(db, ready) == (2, True)
+    assert await job(db, ready) == (1 if with_rider else 2, True)
 
 
 async def test_workers_skip_locked_job_and_make_progress(ready, app, order_actors):
@@ -88,8 +86,12 @@ async def test_order_locked_by_cancellation_is_skipped(ready, db, app):
     assert await job(db, ready) == (0, False)
 
 
-async def test_disconnect_before_commit_keeps_job_due(ready, app):
+async def test_disconnect_before_commit_keeps_job_due(ready, app, order_actors):
     pool = app.state.pool
+    async with pool.connection() as seed:
+        await upsert_location(
+            seed, order_actors["rider"].id, (await get_order(seed, ready)).pickup
+        )
     lost = await pool.getconn()
     try:
         assert await process_one(lost, 5000) == ready
@@ -101,6 +103,10 @@ async def test_disconnect_before_commit_keeps_job_due(ready, app):
 
     async with pool.connection() as replacement:
         assert await job(replacement, ready) == (0, False)
+        rows = await replacement.execute(
+            "SELECT id FROM offers WHERE order_id = %s", (ready,)
+        )
+        assert await rows.fetchall() == []
         assert await process_one(replacement, 5000) == ready
     async with pool.connection() as observer:
         assert await job(observer, ready) == (1, True)

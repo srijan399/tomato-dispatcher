@@ -40,9 +40,13 @@ class NearbyRider(NamedTuple):
 
 
 async def nearby_riders(
-    conn: AsyncConnection, order_id: UUID, radius_m: int
+    conn: AsyncConnection,
+    order_id: UUID,
+    radius_m: int,
+    *,
+    available_only: bool = False,
 ) -> list[NearbyRider]:
-    """Rank online riders around the order's pickup. Dispatch checks capacity."""
+    """Rank online riders around the order's pickup. Optionally filter full riders."""
     async with conn.cursor(row_factory=class_row(NearbyRider)) as cursor:
         await cursor.execute(
             """
@@ -50,8 +54,11 @@ async def nearby_riders(
             FROM orders o
             JOIN online_rider_locations l ON ST_DWithin(l.position, o.pickup, %s)
             WHERE o.id = %s
+              AND (NOT %s OR EXISTS (
+                  SELECT 1 FROM riders_with_capacity r WHERE r.rider_id = l.rider_id
+              ))
             ORDER BY distance_m, l.rider_id
             """,
-            (radius_m, order_id),
+            (radius_m, order_id, available_only),
         )
         return await cursor.fetchall()

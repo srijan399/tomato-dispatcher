@@ -124,6 +124,11 @@ async def record_status(
     )
     if target == OrderStatus.CANCELLED:
         await conn.execute(
+            """UPDATE offers SET status = 'CANCELLED'
+               WHERE order_id = %s AND status = 'PENDING'""",
+            (order_id,),
+        )
+        await conn.execute(
             """UPDATE assignments SET released_at = statement_timestamp()
                WHERE order_id = %s AND released_at IS NULL""",
             (order_id,),
