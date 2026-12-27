@@ -191,6 +191,12 @@ async def change_status(
 ) -> OrderResponse:
     """Change the order status and record the authenticated actor in its history."""
     async with request.app.state.pool.connection() as conn:
+        # These transitions delete queued work. Lock the job before the order.
+        if update.status in (OrderStatus.CANCELLED, OrderStatus.PICKED_UP):
+            await conn.execute(
+                "SELECT order_id FROM dispatch_jobs WHERE order_id = %s FOR UPDATE",
+                (id,),
+            )
         order = await get_order(conn, id, for_update=True)
         if order is None:
             raise APIError(404, "ORDER_NOT_FOUND", "Order not found")

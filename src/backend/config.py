@@ -28,6 +28,7 @@ class Settings(FeatureFlags):
 
     webhook_secret: SecretStr = SecretStr("")
     webhook_tolerance_seconds: int = Field(default=300, gt=0)
+    dispatch_radius_m: int = Field(default=5000, gt=0)
 
     cors_origins: list[str] = Field(default_factory=list)
 

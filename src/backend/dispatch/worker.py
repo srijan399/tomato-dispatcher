@@ -1,0 +1,77 @@
+"""Process one due dispatch job per PostgreSQL transaction."""
+
+import asyncio
+import logging
+from uuid import UUID
+
+from psycopg import AsyncConnection, OperationalError
+
+from backend.config import Settings
+from backend.database import create_pool
+from backend.locations.store import nearby_riders
+from backend.orders import OrderStatus
+
+log = logging.getLogger("tomato.dispatch")
+IDLE_SECONDS = 0.25
+RETRY_SECONDS = 2
+
+
+async def process_one(conn: AsyncConnection, radius_m: int) -> UUID | None:
+    """Claim and handle one job. The caller owns the transaction and its locks."""
+    cursor = await conn.execute(
+        """
+        SELECT j.order_id, o.status
+        FROM dispatch_jobs j JOIN orders o ON o.id = j.order_id
+        WHERE j.due_at <= statement_timestamp()
+        ORDER BY j.due_at, j.order_id
+        LIMIT 1 FOR UPDATE OF j, o SKIP LOCKED
+        """
+    )
+    job = await cursor.fetchone()
+    if job is None:
+        return None
+
+    order_id, status = job
+    assigned = await conn.execute(
+        "SELECT 1 FROM assignments WHERE order_id = %s", (order_id,)
+    )
+    if status != OrderStatus.READY or await assigned.fetchone() is not None:
+        await conn.execute("DELETE FROM dispatch_jobs WHERE order_id = %s", (order_id,))
+        return order_id
+
+    candidates = await nearby_riders(conn, order_id, radius_m)
+    # Until offer creation is implemented, even a match still needs dispatch.
+    await conn.execute(
+        """
+        UPDATE dispatch_jobs
+        SET attempts = attempts + 1,
+            due_at = clock_timestamp() + %s * interval '1 second'
+        WHERE order_id = %s
+        """,
+        (RETRY_SECONDS, order_id),
+    )
+    log.debug("Order %s has %d nearby riders", order_id, len(candidates))
+    return order_id
+
+
+async def run() -> None:
+    settings = Settings()
+    async with create_pool(settings) as pool:
+        log.info("Dispatch worker started")
+        while True:
+            try:
+                async with pool.connection() as conn:
+                    processed = await process_one(conn, settings.dispatch_radius_m)
+            except OperationalError:
+                log.warning(
+                    "Database unavailable, retrying in %s seconds", RETRY_SECONDS
+                )
+                await asyncio.sleep(RETRY_SECONDS)
+                continue
+            if processed is None:
+                await asyncio.sleep(IDLE_SECONDS)
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO)
+    asyncio.run(run())

@@ -65,6 +65,43 @@ Visit [the health endpoint](http://127.0.0.1:8000/) and
 [Swagger UI](http://127.0.0.1:8000/docs). The current health endpoint checks
 the API process only. Use the database checks above to verify PostGIS.
 
+## Dispatch worker
+
+Run `make migrate` once. Start the API with `make run` and, in a separate
+terminal in the same project, start the [dispatch worker](src/backend/dispatch/worker.py).
+
+```sh
+make worker
+```
+
+The worker logs `Dispatch worker started`. Both processes use the same
+database settings. The equivalent command in the application image is
+`python -m backend.dispatch.worker`. Stop the local worker with Ctrl+C.
+
+Each transaction takes the earliest due job and locks its order using
+`FOR UPDATE OF j, o SKIP LOCKED`. Another worker skips busy rows and can
+process a different order. A disconnect before commit rolls back the changes
+and releases the locks, so a replacement worker can immediately retry.
+
+- A job whose order has left READY or already has an assignment is removed.
+- For an unassigned READY order the worker checks nearby riders, increments
+  `attempts` and schedules the same job two seconds later. This keeps the
+  order pending until offer creation and capacity checks are wired in.
+- An idle worker releases its database connection before sleeping for 250 ms.
+
+To inspect the queue while a READY order is waiting, run this in PostgreSQL.
+
+```sql
+SELECT order_id, attempts, due_at
+FROM dispatch_jobs
+ORDER BY due_at, order_id;
+```
+
+The row remains present across retries. The attempt counter records committed
+searches. Cancellation removes the job. Use `make migrate-test` followed by
+`uv run --locked pytest -q tests/dispatch` for worker tests. The isolated
+`make deploy-check` command also runs the real worker with the API and probe.
+
 ## Settings and migrations
 
 The API reads the `TOMATO_*` settings from the environment or local `.env`.
@@ -133,16 +170,16 @@ HTTPS: order creation, replay and conflict OK
 HTTPS: order retrieval and ownership checks OK
 HTTPS: signed payment, tampering and replay checks OK
 HTTPS: unpaid acceptance blocked, paid order reached READY
-+0.00s data: tomato_test PostGIS 3.5.2 migration 008 due_jobs=1
-+1.01s data: tomato_test PostGIS 3.5.2 migration 008 due_jobs=1
-+2.01s data: tomato_test PostGIS 3.5.2 migration 008 due_jobs=1
++0.00s data: tomato_test PostGIS 3.5.2 migration 010 queued=1 nearby=1 attempts=1
++1.01s data: tomato_test PostGIS 3.5.2 migration 010 queued=1 nearby=1 attempts=1
++2.01s data: tomato_test PostGIS 3.5.2 migration 010 queued=1 nearby=1 attempts=2
 HTTPS: READY queued once and cancellation verified
 PASS: worker, migrated PostGIS and incremental SSE over HTTPS
 ```
 
-A separate probe process counts due jobs and sends a PostgreSQL notification
-every second. The rehearsal repeats READY, verifies one due job and cancels
-the order. The probe only observes the queue.
+A separate probe reports the queue size, nearby rider count and committed
+attempts every second. The rehearsal repeats READY, verifies that one job
+remains and that the worker has processed it, then cancels the order.
 The check reads three events through Nginx on a random loopback port and
 fails if they arrive together. Only the rehearsal mounts the probe code.
 The normal image runs the API as a non-root user on `PORT` (default 8000).
@@ -394,11 +431,28 @@ Even a stationary rider refreshes `received_at` with each newer ping.
 
 The [route](src/backend/locations/api.py) validates the caller and the
 [location store](src/backend/locations/store.py) writes the latest position.
-PostGIS creates the geography point with longitude first. Freshness filtering
-and indexed proximity search are separate Phase 5 tasks.
+PostGIS creates the geography point with longitude first.
+
+### Online riders and pickup distance
+
+A rider is online only while their most recent ping is less than 60 seconds
+old. At exactly 60 seconds they drop out of the `online_rider_locations`
+view. A new ping restores eligibility immediately, even at the same coordinates.
+The last position remains stored. With 100 riders pinging every five seconds,
+expect an average of 20 location writes per second.
+
+The internal `nearby_riders(conn, order_id, radius_m)` query uses the pickup
+point saved on the order. It returns online riders within the inclusive
+radius, sorted by distance in metres and then rider UUID. Migration 010 adds
+a GiST index on the geography point for the `ST_DWithin` radius filter.
+Set `TOMATO_DISPATCH_RADIUS_M` to a positive whole number of metres.
+The default is 5000. These are proximity candidates. Phase 6 checks available
+capacity and makes offers.
 
 Run `make migrate-test` then `uv run --locked pytest -q tests/locations`
-to check ingestion. Use `make deploy-check` for a disposable HTTPS run.
+for ingestion, expiry, recovery, distance and tie tests. In `make deploy-check`,
+the separate probe uses the first queued order and reports `nearby=1` for its
+test rider without reserving a slot or changing the queue.
 
 ## Order model and placement history
 
@@ -590,8 +644,8 @@ successful cancellation returns `409 INVALID_TRANSITION`.
 Setting `{"status":"READY"}` writes the new status, history and one immediately
 due PostgreSQL job in the same transaction. The job starts at zero attempts.
 A repeated READY returns 409 and leaves the job unchanged. Pickup also clears
-any remaining job. The HTTP handler never chooses a rider. The worker that
-claims jobs and sends offers is scheduled for Phase 6.
+any remaining job. The HTTP handler never chooses a rider. The
+[worker](#dispatch-worker) checks nearby candidates asynchronously.
 
 Migration 007 also queues existing READY orders without an active assignment.
 Run `make migrate` before starting the updated API. Run these checks against the disposable database.

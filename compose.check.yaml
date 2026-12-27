@@ -16,6 +16,11 @@ services:
 
   worker:
     image: tomato-dispatcher:local
+    command: python -m backend.dispatch.worker
+    environment: *probe-db
+
+  probe:
+    image: tomato-dispatcher:local
     command: python -m probe
     environment: *probe-db
     volumes:

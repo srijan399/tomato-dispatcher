@@ -6,21 +6,34 @@ from fastapi.responses import StreamingResponse
 
 from backend.config import Settings
 from backend.database import create_pool
+from backend.locations.store import nearby_riders
 from backend.main import create_app
 
 
-async def worker():
-    async with create_pool(Settings()) as pool:
+async def observe_queue():
+    settings = Settings()
+    async with create_pool(settings) as pool:
         while True:
             async with pool.connection() as conn:
+                cursor = await conn.execute(
+                    """SELECT order_id, attempts FROM dispatch_jobs
+                       ORDER BY due_at, order_id"""
+                )
+                jobs = await cursor.fetchall()
+                nearby = []
+                if jobs:
+                    nearby = await nearby_riders(
+                        conn, jobs[0][0], settings.dispatch_radius_m
+                    )
                 await conn.execute(
                     """
                     SELECT pg_notify('probe', current_database() || ' PostGIS ' ||
                         postgis_lib_version() || ' migration ' || version ||
-                        ' due_jobs=' || (SELECT count(*) FROM dispatch_jobs
-                            WHERE due_at <= statement_timestamp() AND attempts = 0))
+                        ' queued=' || %s::text || ' nearby=' || %s::text ||
+                        ' attempts=' || %s::text)
                     FROM schema_migrations ORDER BY version DESC LIMIT 1
-                    """
+                    """,
+                    (len(jobs), len(nearby), jobs[0][1] if jobs else 0),
                 )
             await asyncio.sleep(1)
 
@@ -44,4 +57,4 @@ async def stream():
 
 
 if __name__ == "__main__":
-    asyncio.run(worker())
+    asyncio.run(observe_queue())

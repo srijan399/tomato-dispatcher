@@ -1,7 +1,10 @@
-.PHONY: run lint fix format check test
+.PHONY: run worker lint fix format check test
 
 run:
 	uv run uvicorn backend.main:app --reload --no-access-log
+
+worker:
+	uv run --locked python -m backend.dispatch.worker
 
 lint:
 	uv run --locked ruff check .
