@@ -185,9 +185,9 @@ HTTPS: order creation, replay and conflict OK
 HTTPS: order retrieval and ownership checks OK
 HTTPS: signed payment, tampering and replay checks OK
 HTTPS: unpaid acceptance blocked, paid order reached READY
-+0.00s data: tomato_test PostGIS 3.5.2 migration 012 queued=1 nearby=1 pending=1 attempts=1
-+1.01s data: tomato_test PostGIS 3.5.2 migration 012 queued=1 nearby=1 pending=1 attempts=1
-+2.01s data: tomato_test PostGIS 3.5.2 migration 012 queued=1 nearby=1 pending=1 attempts=1
++0.00s data: tomato_test PostGIS 3.5.2 migration 013 queued=1 nearby=1 pending=1 attempts=1
++1.01s data: tomato_test PostGIS 3.5.2 migration 013 queued=1 nearby=1 pending=1 attempts=1
++2.01s data: tomato_test PostGIS 3.5.2 migration 013 queued=1 nearby=1 pending=1 attempts=1
 HTTPS: rider listed and accepted one offer, duplicate rejected
 HTTPS: READY queued once, one live offer and cancellation verified
 PASS: worker, migrated PostGIS and incremental SSE over HTTPS
@@ -533,6 +533,87 @@ fi
 Run `make migrate-test` followed by `uv run --locked pytest -q tests/dispatch`
 for the database and API tests. `make deploy-check` exercises the full local
 HTTPS flow with an isolated database and a real worker.
+
+### Capacity release and dispatch races
+
+Pickup keeps the rider's slot occupied. Delivery sets `assignments.released_at`
+once and keeps the assignment as history. Before pickup, cancellation invalidates
+a pending offer or releases an active assignment. These changes share the order
+status transaction. A rollback preserves the previous occupancy. Waiting jobs
+can use the slot on their next scheduled search.
+
+To reproduce contention, run the following against the isolated test database.
+
+```sh
+make migrate-test
+uv run --locked pytest -v tests/dispatch/test_release.py
+uv run --locked pytest -v tests/dispatch/test_races.py
+```
+
+The [race tests](tests/dispatch/test_races.py) use independent PostgreSQL
+connections. They check `pg_blocking_pids` before releasing a lock, so the
+requests overlap. In `test_two_workers_last_slot[2]`, a rider with capacity two
+already has one assignment. Two workers see room for another order. The rider
+lock serializes their writes, and the second worker rechecks availability
+after the first commits. The tests count active assignments and live offers
+inside the worker transactions and after acceptance. One job stays queued.
+
+The other cases cover a single locked job, duplicate acceptance, cancellation
+in both orders, expiry during reassignment and another order taking an expired
+slot. If acceptance commits first, the restaurant can still cancel before
+pickup. Both requests can succeed with zero slots occupied at the end.
+
+## Tracking snapshots and change notifications
+
+Run `make migrate` before restarting the API. Migration 013 adds the triggers.
+The [snapshot query](src/backend/tracking/snapshot.py) and
+[listener](src/backend/tracking/events.py) are internal. The public customer
+SSE route is scheduled for task 7.3.
+
+### Remaining travel time
+
+`get_snapshot(conn, order_id, customer_id)` reads one customer's order, active
+assignment and fresh location in one PostgreSQL statement. An unknown order
+or mismatched owner returns no snapshot. The result includes `order_id`,
+`status`, `rider_id`, `location` (lat/lng), `location_at` (database receipt time)
+and `eta_seconds`.
+
+| State | Remaining travel time |
+| --- | --- |
+| READY with a fresh assigned rider | Rider to restaurant plus restaurant to drop-off |
+| PICKED_UP with a fresh assigned rider | Rider directly to drop-off |
+| DELIVERED | 0 seconds |
+| CANCELLED, unassigned, or missing a fresh position | Unknown (`null`) |
+
+PostGIS measures each straight-line geography leg in metres. Divide the sum
+by 5 m/s (18 km/h) and round up to whole seconds. A rider 1,106 metres from
+drop-off after pickup has an ETA of 222 seconds. The estimate excludes road
+detours, traffic and restaurant wait time. Reaching zero distance never marks
+an order delivered. A ping at least 60 seconds old supplies neither a location
+nor a travel estimate. Terminal orders hide the rider and location.
+
+### Commit and isolation
+
+Status history and assignment changes publish the order UUID. A successful
+location write publishes the rider UUID. PostgreSQL sends these signals only
+on commit. Rolled-back transactions produce no notifications.
+
+One dedicated PostgreSQL connection listens per API process. While subscribers
+exist, the listener looks up the rider's active orders after a ping commits.
+That catches an assignment committed while the ping was in flight. Each order
+has separate subscribers, even when two orders share a rider. The listener
+uses a short pooled read for this lookup. It skips the query when idle.
+
+Subscribe before reading the first snapshot. Clear the subscriber's signal
+before each read so a concurrent change can wake it again. Rapid updates can
+merge into one refresh. On listener reconnection, every subscriber refreshes
+from current state. A silent rider crossing the freshness cutoff produces no
+database write, so the stream must recheck freshness on a timer.
+
+```sh
+make migrate-test
+uv run --locked pytest -q tests/tracking
+```
 
 ## Order model and placement history
 

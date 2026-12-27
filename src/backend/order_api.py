@@ -211,10 +211,11 @@ async def change_status(
             )
             paid = await payment.fetchone() is not None
         if actor.role == Role.RIDER:
+            # The delivering rider can still be identified on a terminal retry.
             assignment = await conn.execute(
                 """SELECT rider_id FROM assignments
-                   WHERE order_id = %s AND released_at IS NULL FOR UPDATE""",
-                (id,),
+                   WHERE order_id = %s AND (released_at IS NULL OR %s) FOR UPDATE""",
+                (id, order.status == OrderStatus.DELIVERED),
             )
             if row := await assignment.fetchone():
                 rider_id = row[0]

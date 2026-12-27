@@ -122,12 +122,23 @@ async def record_status(
         """,
         (target, order_id, actor_id),
     )
-    if target == OrderStatus.CANCELLED:
+    if target in (OrderStatus.CANCELLED, OrderStatus.DELIVERED):
+        # Serialize release with reservations and acceptance for this rider.
         await conn.execute(
-            """UPDATE offers SET status = 'CANCELLED'
-               WHERE order_id = %s AND status = 'PENDING'""",
-            (order_id,),
+            """SELECT id FROM actors
+               WHERE id = (SELECT rider_id FROM offers
+                           WHERE order_id = %s AND status = 'PENDING' FOR UPDATE)
+                  OR id = (SELECT rider_id FROM assignments
+                           WHERE order_id = %s AND released_at IS NULL)
+               ORDER BY id FOR NO KEY UPDATE""",
+            (order_id, order_id),
         )
+        if target == OrderStatus.CANCELLED:
+            await conn.execute(
+                """UPDATE offers SET status = 'CANCELLED'
+                   WHERE order_id = %s AND status = 'PENDING'""",
+                (order_id,),
+            )
         await conn.execute(
             """UPDATE assignments SET released_at = statement_timestamp()
                WHERE order_id = %s AND released_at IS NULL""",

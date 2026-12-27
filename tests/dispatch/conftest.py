@@ -32,7 +32,7 @@ def accept(client, auth, url, offered):
 
 
 @pytest.fixture
-def another_offer():
+def queue_order():
     async def create(conn, ready):
         order = await get_order(conn, ready)
         second = await insert_order(
@@ -45,6 +45,15 @@ def another_offer():
             ),
         )
         await record_status(conn, second.id, OrderStatus.READY, order.restaurant_id)
+        return second
+
+    return create
+
+
+@pytest.fixture
+def another_offer(queue_order):
+    async def create(conn, ready):
+        second = await queue_order(conn, ready)
         assert await process_one(conn, 5000) == second.id
         return second
 

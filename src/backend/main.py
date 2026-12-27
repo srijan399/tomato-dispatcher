@@ -12,14 +12,17 @@ from backend.locations.api import router as location_router
 from backend.middleware import TomatoAPI
 from backend.order_api import router as order_router
 from backend.payments.api import router as payment_router
+from backend.tracking.events import order_updates
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        async with create_pool(app.state.settings or Settings()) as pool:
+        config = app.state.settings or Settings()
+        async with create_pool(config) as pool, order_updates(config, pool) as updates:
             await pool.wait(timeout=10)
             app.state.pool = pool
+            app.state.updates = updates
             yield
 
     app = TomatoAPI(lifespan=lifespan, responses=ERROR_RESPONSES)
