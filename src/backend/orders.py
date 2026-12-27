@@ -110,7 +110,7 @@ async def get_status_history(
 async def record_status(
     conn: AsyncConnection, order_id: UUID, target: OrderStatus, actor_id: UUID
 ) -> None:
-    """Update a locked order and copy the same timestamp to the history entry."""
+    """Record a locked order change and its dispatch effects in this transaction."""
     await conn.execute(
         """
         WITH changed AS (
@@ -122,3 +122,16 @@ async def record_status(
         """,
         (target, order_id, actor_id),
     )
+    if target == OrderStatus.CANCELLED:
+        await conn.execute(
+            """UPDATE assignments SET released_at = statement_timestamp()
+               WHERE order_id = %s AND released_at IS NULL""",
+            (order_id,),
+        )
+
+    if target == OrderStatus.READY:
+        await conn.execute(
+            "INSERT INTO dispatch_jobs (order_id) VALUES (%s)", (order_id,)
+        )
+    elif target in (OrderStatus.CANCELLED, OrderStatus.PICKED_UP):
+        await conn.execute("DELETE FROM dispatch_jobs WHERE order_id = %s", (order_id,))

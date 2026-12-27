@@ -132,13 +132,16 @@ HTTPS: order creation, replay and conflict OK
 HTTPS: order retrieval and ownership checks OK
 HTTPS: signed payment, tampering and replay checks OK
 HTTPS: unpaid acceptance blocked, paid order reached READY
-+0.00s data: tomato_test PostGIS 3.5.2 migration 006
-+1.01s data: tomato_test PostGIS 3.5.2 migration 006
-+2.01s data: tomato_test PostGIS 3.5.2 migration 006
++0.00s data: tomato_test PostGIS 3.5.2 migration 007 due_jobs=1
++1.01s data: tomato_test PostGIS 3.5.2 migration 007 due_jobs=1
++2.01s data: tomato_test PostGIS 3.5.2 migration 007 due_jobs=1
+HTTPS: READY queued once and cancellation verified
 PASS: worker, migrated PostGIS and incremental SSE over HTTPS
 ```
 
-A separate probe process sends a PostgreSQL notification every second.
+A separate probe process counts due jobs and sends a PostgreSQL notification
+every second. The rehearsal repeats READY, verifies one due job and cancels
+the order. The probe only observes the queue.
 The check reads three events through Nginx on a random loopback port and
 fails if they arrive together. Only the rehearsal mounts the probe code.
 The normal image runs the API as a non-root user on `PORT` (default 8000).
@@ -507,8 +510,7 @@ update and its history event share a timestamp and commit together.
 
 All other changes, including repeats, are invalid. DELIVERED and CANCELLED
 are terminal. Migration 006 stores one rider assignment per order. Tests
-seed these rows until Phase 6 implements offer acceptance. Reaching READY
-does not enqueue dispatch yet.
+seed these rows until Phase 6 implements offer acceptance.
 
 | Status | Reason |
 | --- | --- |
@@ -522,6 +524,29 @@ does not enqueue dispatch yet.
 Run `uv run --locked pytest -q tests/test_order_transitions.py` for the matrix.
 Run `make migrate-test` then `uv run --locked pytest -q tests/test_order_status.py`
 for the endpoint, including concurrency and rollback.
+
+### Cancellation and dispatch
+
+Send `{"status":"CANCELLED"}` to the same status endpoint with an authorized
+bearer token. The order's customer can cancel while PLACED. Its restaurant
+or an admin can cancel before pickup. Cancellation records the actor, releases
+any active assignment and removes pending dispatch work in one transaction.
+The payment record stays intact. Refunds are outside this MVP. Repeating a
+successful cancellation returns `409 INVALID_TRANSITION`.
+
+Setting `{"status":"READY"}` writes the new status, history and one immediately
+due PostgreSQL job in the same transaction. The job starts at zero attempts.
+A repeated READY returns 409 and leaves the job unchanged. Pickup also clears
+any remaining job. The HTTP handler never chooses a rider. The worker that
+claims jobs and sends offers is scheduled for Phase 6.
+
+Migration 007 also queues existing READY orders without an active assignment.
+Run `make migrate` before starting the updated API. Run these checks against the disposable database.
+
+```sh
+make migrate-test
+uv run --locked pytest -q tests/test_order_cancellation.py tests/test_dispatch_queue.py
+```
 
 ### Verify concurrent checkout retries
 

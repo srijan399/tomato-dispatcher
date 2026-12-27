@@ -16,7 +16,9 @@ async def worker():
                 await conn.execute(
                     """
                     SELECT pg_notify('probe', current_database() || ' PostGIS ' ||
-                        postgis_lib_version() || ' migration ' || version)
+                        postgis_lib_version() || ' migration ' || version ||
+                        ' due_jobs=' || (SELECT count(*) FROM dispatch_jobs
+                            WHERE due_at <= statement_timestamp() AND attempts = 0))
                     FROM schema_migrations ORDER BY version DESC LIMIT 1
                     """
                 )

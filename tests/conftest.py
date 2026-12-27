@@ -1,5 +1,6 @@
+import asyncio
 from secrets import token_hex
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -119,3 +120,51 @@ async def paid(app, placed):
             (str(uuid4()), placed.json()["id"], placed.json()["total"]),
         )
     return placed
+
+
+@pytest.fixture
+def change(client, placed, auth):
+    async def post(status, who="restaurant"):
+        return await client.post(
+            placed.headers["location"] + "/status",
+            headers=auth(who),
+            json={"status": status},
+        )
+
+    return post
+
+
+@pytest.fixture
+async def ready(paid, change):
+    for target in ("ACCEPTED", "READY"):
+        response = await change(target)
+        assert response.status_code == 200
+        assert response.json() == paid.json() | {"status": target}
+    return UUID(paid.json()["id"])
+
+
+@pytest.fixture
+async def assigned(ready, app, order_actors):
+    async with app.state.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO assignments (order_id, rider_id) VALUES (%s, %s)",
+            (ready, order_actors["rider"].id),
+        )
+    return ready
+
+
+@pytest.fixture
+def competing_changes(change):
+    async def start(group, conn, status):
+        # Keep the caller's order lock until both requests reach PostgreSQL.
+        tasks = [group.create_task(change(status)) for _ in range(2)]
+        while True:
+            locks = await conn.execute(
+                """SELECT count(DISTINCT pid) FROM pg_locks
+                   WHERE relation = 'orders'::regclass AND locktype = 'tuple'"""
+            )
+            if await locks.fetchone() == (2,):
+                return tasks
+            await asyncio.sleep(0.01)
+
+    return start

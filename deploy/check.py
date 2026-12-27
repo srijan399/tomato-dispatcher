@@ -110,18 +110,26 @@ def verify(client: httpx.Client):
     assert client.get(location, headers=headers).json()["status"] == "READY"
     print("HTTPS: unpaid acceptance blocked, paid order reached READY", flush=True)
 
+    duplicate = client.post(status_url, headers=restaurant, json={"status": "READY"})
+    assert duplicate.status_code == 409
     arrivals = []
     with client.stream("GET", "/_probe") as response:
         response.raise_for_status()
         assert response.headers["content-type"].startswith("text/event-stream")
         for line in response.iter_lines():
             if line.startswith("data: "):
+                assert line.endswith(" due_jobs=1"), "Expected one due dispatch job"
                 arrivals.append(monotonic())
                 print(f"+{arrivals[-1] - arrivals[0]:.2f}s {line}", flush=True)
                 assert line.startswith("data: tomato_test PostGIS ")
     assert len(arrivals) == 3, "Expected three worker signals"
     gaps = [b - a for a, b in pairwise(arrivals)]
     assert min(gaps) > 0.4, "SSE events arrived in a buffered burst"
+    cancel = {"status": "CANCELLED"}
+    assert client.post(status_url, headers=restaurant, json=cancel).status_code == 200
+    assert client.post(status_url, headers=restaurant, json=cancel).status_code == 409
+    assert client.get(location, headers=headers).json()["status"] == "CANCELLED"
+    print("HTTPS: READY queued once and cancellation verified", flush=True)
     print("PASS: worker, migrated PostGIS and incremental SSE over HTTPS")
 
 

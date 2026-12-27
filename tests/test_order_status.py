@@ -10,27 +10,6 @@ from backend.orders import get_order, get_status_history
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
-def change(client, placed, auth):
-    async def post(status, who="restaurant"):
-        return await client.post(
-            placed.headers["location"] + "/status",
-            headers=auth(who),
-            json={"status": status},
-        )
-
-    return post
-
-
-@pytest.fixture
-async def ready(paid, change):
-    for target in ("ACCEPTED", "READY"):
-        response = await change(target)
-        assert response.status_code == 200
-        assert response.json() == paid.json() | {"status": target}
-    return UUID(paid.json()["id"])
-
-
 async def test_delivery_history(ready, change, app, db, order_actors):
     rider = order_actors["rider"].id
     assert (await change("PICKED_UP", "rider")).status_code == 403
@@ -118,7 +97,9 @@ async def test_status_auth_and_lookup(client, auth):
     assert invalid.status_code == 422
 
 
-async def test_concurrent_acceptance_waits_for_payment(app, change, placed, db):
+async def test_concurrent_acceptance_waits_for_payment(
+    app, competing_changes, placed, db
+):
     order_id = UUID(placed.json()["id"])
     async with asyncio.timeout(10), asyncio.TaskGroup() as group:
         # Reproduce the webhook's lock and hold its payment uncommitted.
@@ -131,15 +112,7 @@ async def test_concurrent_acceptance_waits_for_payment(app, change, placed, db):
                    VALUES (%s, %s, 1299)""",
                 (str(uuid4()), order_id),
             )
-            tasks = [group.create_task(change("ACCEPTED")) for _ in range(2)]
-            while True:
-                locks = await conn.execute(
-                    """SELECT count(DISTINCT pid) FROM pg_locks
-                       WHERE relation = 'orders'::regclass AND locktype = 'tuple'"""
-                )
-                if await locks.fetchone() == (2,):
-                    break
-                await asyncio.sleep(0.01)
+            tasks = await competing_changes(group, conn, "ACCEPTED")
 
     assert sorted(t.result().status_code for t in tasks) == [200, 409]
     assert [h.status for h in await get_status_history(db, order_id)] == [
