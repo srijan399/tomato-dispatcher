@@ -3,8 +3,8 @@ from uuid import UUID
 import pytest
 from pydantic import ValidationError
 
-from backend.config import Settings
-from backend.coordinates import Coordinates
+from backend.core.config import Settings
+from backend.locations.coordinates import Coordinates
 from backend.locations.store import nearby_riders, upsert_location
 
 pytestmark = pytest.mark.anyio

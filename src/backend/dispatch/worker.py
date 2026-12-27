@@ -6,10 +6,10 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, OperationalError
 
-from backend.config import Settings
-from backend.database import create_pool
+from backend.core.config import Settings
+from backend.core.database import create_pool
 from backend.dispatch.offers import is_live, reserve_nearest
-from backend.orders import OrderStatus
+from backend.orders.store import OrderStatus
 
 log = logging.getLogger("tomato.dispatch")
 IDLE_SECONDS = 0.25

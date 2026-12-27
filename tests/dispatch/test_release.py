@@ -1,7 +1,7 @@
 import pytest
 
 from backend.dispatch.worker import process_one
-from backend.orders import OrderStatus, get_order, record_status
+from backend.orders.store import OrderStatus, get_order, record_status
 
 pytestmark = pytest.mark.anyio
 

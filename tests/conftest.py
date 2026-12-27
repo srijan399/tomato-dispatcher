@@ -5,9 +5,9 @@ from uuid import UUID, uuid4
 import pytest
 from httpx import ASGITransport, AsyncClient
 
-from backend.actors import Actor, insert_actors
-from backend.auth import issue_token
-from backend.config import Settings
+from backend.auth.actors import Actor, insert_actors
+from backend.auth.security import issue_token
+from backend.core.config import Settings
 from backend.main import create_app
 
 

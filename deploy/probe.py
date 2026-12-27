@@ -4,8 +4,8 @@ import asyncio
 
 from fastapi.responses import StreamingResponse
 
-from backend.config import Settings
-from backend.database import create_pool
+from backend.core.config import Settings
+from backend.core.database import create_pool
 from backend.locations.store import nearby_riders
 from backend.main import create_app
 

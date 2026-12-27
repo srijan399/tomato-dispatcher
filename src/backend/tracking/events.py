@@ -9,8 +9,8 @@ from uuid import UUID
 from psycopg import AsyncConnection, OperationalError
 from psycopg_pool import AsyncConnectionPool
 
-from backend.config import Settings
-from backend.database import connection_options
+from backend.core.config import Settings
+from backend.core.database import connection_options
 
 log = logging.getLogger("tomato.tracking")
 

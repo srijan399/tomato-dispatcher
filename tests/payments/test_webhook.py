@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from pydantic import SecretStr
 
-from backend.orders import NewOrder, insert_order
+from backend.orders.store import NewOrder, insert_order
 
 pytestmark = pytest.mark.anyio
 URL = "/api/payments/webhook"

@@ -4,10 +4,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel
 
-from backend.actors import Actor, Role
-from backend.auth import require_owner, require_roles
+from backend.auth.actors import Actor, Role
+from backend.auth.security import require_owner, require_roles
+from backend.core.errors import ErrorResponse
 from backend.dispatch.offers import accept_offer
-from backend.errors import ErrorResponse
 
 router = APIRouter(
     prefix="/api/riders/{id}/offers",

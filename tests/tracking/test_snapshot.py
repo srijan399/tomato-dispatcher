@@ -2,9 +2,9 @@ from uuid import uuid4
 
 import pytest
 
-from backend.coordinates import Coordinates
+from backend.locations.coordinates import Coordinates
 from backend.locations.store import upsert_location
-from backend.orders import OrderStatus, get_order, record_status
+from backend.orders.store import OrderStatus, get_order, record_status
 from backend.tracking.snapshot import get_snapshot
 
 pytestmark = pytest.mark.anyio

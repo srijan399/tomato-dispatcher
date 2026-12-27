@@ -4,10 +4,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel
 
-from backend.actors import Actor, Role
-from backend.auth import require_owner, require_roles
-from backend.coordinates import Coordinates
-from backend.errors import ErrorResponse
+from backend.auth.actors import Actor, Role
+from backend.auth.security import require_owner, require_roles
+from backend.core.errors import ErrorResponse
+from backend.locations.coordinates import Coordinates
 from backend.locations.store import upsert_location
 
 router = APIRouter(prefix="/api/riders", tags=["Rider locations"])

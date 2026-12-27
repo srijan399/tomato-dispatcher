@@ -2,8 +2,8 @@ import asyncio
 
 import pytest
 
-from backend.coordinates import Coordinates
 from backend.dispatch.worker import process_one
+from backend.locations.coordinates import Coordinates
 from backend.locations.store import upsert_location
 
 pytestmark = pytest.mark.anyio

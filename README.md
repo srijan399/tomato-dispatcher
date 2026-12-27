@@ -104,6 +104,13 @@ Visit [the health endpoint](http://127.0.0.1:8000/) and
 [Swagger UI](http://127.0.0.1:8000/docs). The current health endpoint checks
 the API process only. Use the database checks above to verify PostGIS.
 
+[main.py](src/backend/main.py) creates the app and manages its lifetime.
+[routes.py](src/backend/routes.py) registers the feature routers. Each feature
+keeps its handlers in `api.py`, with tests under the matching `tests/` folder.
+Shared settings, database connections, middleware and errors live in `core/`.
+The local demo keeps its server routes in [demo/api.py](demo/api.py) and
+browser requests in [demo/web/api.js](demo/web/api.js).
+
 ## Dispatch worker
 
 Run `make migrate` once. Start the API with `make run` and, in a separate
@@ -185,7 +192,7 @@ make test
 
 `make test` starts the disposable PostGIS service, applies pending migrations
 and runs pytest. It leaves the test service available for repeat runs.
-For configuration tests alone, run `uv run --locked pytest tests/test_config.py`.
+For configuration tests alone, run `uv run --locked pytest tests/core/test_config.py`.
 GitHub Actions generates fresh local passwords and tears down Compose after the run.
 
 The HTTPX client runs the FastAPI lifespan and connects to `tomato_test` on
@@ -258,8 +265,75 @@ After `make deploy-check`, add `GROQ_API_KEY` to the ignored local `.env` and
 run `make groq-check`. It requests the [Groq model list](https://console.groq.com/docs/models)
 from the Docker image without sending a prompt or any order data.
 Expect `PASS: Groq authenticated, N models returned.` A 401 without a key
-confirms network reachability only and exits with an error. Verify model tool
-calling separately when implementing support. Keep the real key out of Git.
+confirms network reachability only and exits with an error. Keep the real key out of Git.
+
+## Support tools and delay classification
+
+The [read-only tools](src/backend/support/tools.py) accept no model-supplied
+arguments. The server selects the authenticated customer's order. One
+[query](src/backend/support/facts.py) reads the current stage, payment,
+dispatch, active assignment and the same travel ETA used by tracking.
+The result excludes identifiers, addresses, raw coordinates and tokens.
+
+- `get_order_status` returns the stage, time in that stage, payment, assignment,
+  location freshness and ETA.
+- `get_delay_reason` adds dispatch attempts, the pending offer state and the
+  [observed reason for waiting](src/backend/support/delays.py).
+
+The customer question endpoint is planned for 8.3. The admin lookup runs
+locally without a call to Groq.
+
+### GET /api/orders/{id}/delay
+
+Supply an order UUID and an admin bearer token. The evaluation hook issues
+customer, rider and restaurant tokens only. The integration tests create an
+admin and exercise this route locally.
+
+```sh
+curl -i -H "Authorization: Bearer $ADMIN_TOKEN" \
+  "http://127.0.0.1:8000/api/orders/$ORDER_ID/delay"
+```
+
+HTTP 200 example for an order waiting on a rider's response
+
+```json
+{
+  "status": "READY",
+  "status_seconds": 12,
+  "paid": true,
+  "assigned": false,
+  "location_fresh": false,
+  "eta_seconds": null,
+  "offer": "pending",
+  "dispatch_attempts": 1,
+  "reason": "OFFER_PENDING"
+}
+```
+
+| Observation | Reason |
+| --- | --- |
+| Placed, awaiting payment or restaurant acceptance | `PAYMENT_PENDING` or `RESTAURANT_ACCEPTANCE_PENDING` |
+| Accepted, awaiting READY | `PREPARATION_PENDING` |
+| Ready, no offer, before or after the first worker attempt | `DISPATCH_PENDING` or `RIDER_SEARCH` |
+| Offer awaiting a response or past its deadline before worker cleanup | `OFFER_PENDING` or `OFFER_EXPIRED` |
+| Assigned with no fresh ping | `LOCATION_UNAVAILABLE` |
+| Assigned with a fresh ping before pickup | `PICKUP_PENDING` |
+| In transit with no evidence explaining the wait | `UNKNOWN` |
+| Delivered or cancelled | `null` |
+
+`status_seconds` measures time since the last status change. There is no
+promised delivery time, so these codes describe the current wait without
+claiming an order is overdue. Dispatch attempts count the active job only.
+A missing location means the ETA is unavailable. It cannot establish why a
+rider stopped sending pings.
+
+Errors use the standard body. Expect 401 for a missing or invalid token,
+403 for a non-admin, 404 for a missing order and 422 for a malformed UUID.
+
+```sh
+make migrate-test
+uv run --locked pytest -q -W error tests/support
+```
 
 ## HTTP error contract
 
@@ -307,10 +381,10 @@ other sources retain their prefix, such as `query.limit`.
 }
 ```
 
-For known client failures, raise `APIError` from `backend.errors` with a
+For known client failures, raise `APIError` from `backend.core.errors` with a
 4xx status, stable code and safe public message. Never include credentials,
 raw input or exception text. Run `make migrate-test` followed by
-`uv run --locked pytest -q tests/test_errors.py` to exercise the full
+`uv run --locked pytest -q tests/core/test_errors.py` to exercise the full
 contract with test-only routes.
 
 ## Request IDs and CORS
@@ -359,13 +433,13 @@ and database constraints both enforce the role-specific fields.
 Only riders can have capacity. Only restaurants can have pickup coordinates.
 PostGIS generates the pickup point from longitude and latitude. Moving rider
 locations will be recorded separately. This migration creates no accounts.
-The helpers in `src/backend/actors.py` use the caller's database transaction.
+The helpers in `src/backend/auth/actors.py` use the caller's database transaction.
 
 ```sh
 make migrate
 docker compose exec db psql -U tomato -d tomato -c '\d actors'
 make migrate-test
-uv run --locked pytest -q tests/test_middleware.py tests/test_actors.py
+uv run --locked pytest -q tests/core/test_middleware.py tests/auth/test_actors.py
 ```
 
 Expect a UUID primary key, role and field checks, and a generated
@@ -704,8 +778,8 @@ uv run --locked pytest -q tests/tracking
 ## Order model and placement history
 
 Migration 003 creates `orders` and `order_status_history`. The
-[order endpoint](src/backend/order_api.py) uses the model and placement
-helper in [orders.py](src/backend/orders.py).
+[order endpoint](src/backend/orders/api.py) uses the model and placement
+helper in [store.py](src/backend/orders/store.py).
 
 A new order accepts the restaurant UUID, a total and drop-off coordinates.
 This example shows the input to `NewOrder`.
@@ -821,7 +895,7 @@ GET that URL for the latest status. Repeated reads preserve the order and
 status history.
 
 Run `make migrate-test`, then
-`uv run --locked pytest -q tests/test_order_creation.py tests/test_order_retrieval.py`
+`uv run --locked pytest -q tests/orders/test_order_creation.py tests/orders/test_order_retrieval.py`
 to check both endpoints.
 
 ### Order transition rules
@@ -849,7 +923,7 @@ curl -i "http://127.0.0.1:8000/api/orders/$order_id/status" \
 unset token
 ```
 
-The API locks the order before checking the [rules](src/backend/order_transitions.py).
+The API locks the order before checking the [rules](src/backend/orders/transitions.py).
 It reads payment and assignment records from PostgreSQL. Each successful
 update and its history event share a timestamp and commit together.
 
@@ -875,8 +949,8 @@ are terminal. Migration 006 stores one rider assignment per order. The
 | 409 | Illegal or repeated transition, or payment required before acceptance |
 | 422 | Invalid UUID, missing or unknown status, or extra fields |
 
-Run `uv run --locked pytest -q tests/test_order_transitions.py` for the matrix.
-Run `make migrate-test` then `uv run --locked pytest -q tests/test_order_status.py`
+Run `uv run --locked pytest -q tests/orders/test_order_transitions.py` for the matrix.
+Run `make migrate-test` then `uv run --locked pytest -q tests/orders/test_order_status.py`
 for the endpoint, including concurrency and rollback.
 
 ### Cancellation and dispatch
@@ -900,7 +974,7 @@ Run `make migrate` before starting the updated API. Run these checks against the
 
 ```sh
 make migrate-test
-uv run --locked pytest -q tests/test_order_cancellation.py tests/test_dispatch_queue.py
+uv run --locked pytest -q tests/orders/test_order_cancellation.py tests/dispatch/test_dispatch_queue.py
 ```
 
 ### Verify concurrent checkout retries
@@ -909,7 +983,7 @@ Run the four PostgreSQL race tests against the disposable test database.
 
 ```sh
 make migrate-test
-uv run --locked pytest -v tests/test_order_creation.py -k concurrent
+uv run --locked pytest -v tests/orders/test_order_creation.py -k concurrent
 ```
 
 The HTTPX requests run through FastAPI in one process. The tests hold a real
@@ -957,7 +1031,7 @@ SQL
 Expect one row with status and first event both `PLACED`, total `1299`,
 `placed_by_customer` equal to `t`, and the two points in longitude-latitude
 order. The last line is `ROLLBACK`. For the automated checks, run
-`make migrate-test` then `uv run --locked pytest -q tests/test_orders.py`.
+`make migrate-test` then `uv run --locked pytest -q tests/orders/test_orders.py`.
 
 ## Signed payment webhook
 

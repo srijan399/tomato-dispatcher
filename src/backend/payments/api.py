@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.security import APIKeyHeader
 from pydantic import BaseModel, Field
 
-from backend.errors import APIError, ErrorResponse
+from backend.core.errors import APIError, ErrorResponse
 from backend.payments.signature import valid_signature
 
 router = APIRouter(prefix="/api/payments", tags=["Payments"])

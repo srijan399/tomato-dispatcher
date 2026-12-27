@@ -3,7 +3,7 @@ from uuid import UUID
 
 from psycopg import AsyncConnection, Rollback
 
-from backend.errors import APIError
+from backend.core.errors import APIError
 from backend.locations.store import nearby_riders
 
 

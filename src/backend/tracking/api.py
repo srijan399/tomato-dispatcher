@@ -9,10 +9,10 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
-from backend.actors import Actor, Role
-from backend.auth import CurrentActor, require_roles
-from backend.errors import ERROR_RESPONSES, APIError
-from backend.orders import OrderStatus
+from backend.auth.actors import Actor, Role
+from backend.auth.security import CurrentActor, require_roles
+from backend.core.errors import ERROR_RESPONSES, APIError
+from backend.orders.store import OrderStatus
 from backend.tracking.snapshot import TrackingSnapshot, get_snapshot
 
 router = APIRouter(prefix="/api/orders", tags=["Orders"])

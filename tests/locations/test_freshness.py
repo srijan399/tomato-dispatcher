@@ -3,7 +3,7 @@ from datetime import timedelta
 import pytest
 from psycopg import sql
 
-from backend.coordinates import Coordinates
+from backend.locations.coordinates import Coordinates
 from backend.locations.store import is_online, upsert_location
 
 pytestmark = pytest.mark.anyio

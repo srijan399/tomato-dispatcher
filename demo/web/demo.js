@@ -1,3 +1,5 @@
+import {api} from './api.js'
+
 const $ = id => document.getElementById(id)
 const stops = [[94,285],[192,285],[192,162],[275,162],[400,162],[484,246],[603,246]]
 const alternate = [[575,84],[400,84],[400,162],...stops.slice(3)]
@@ -16,7 +18,6 @@ let actors = state.actors, order = state.order, pos = state.pos || 0, rider = st
 let paid = state.paid, key = state.key || crypto.randomUUID()
 let busy = false, running = false, offer = null, stream, timer, ready = false
 const finished = () => ['CANCELLED','DELIVERED'].includes(order?.status)
-const path = () => '/api/orders/' + order.id
 const route = i => i === 1 ? alternate : stops
 const stage = () => !order ? 0 : ({PLACED:paid?2:1, ACCEPTED:3, READY:rider==null?4:5, PICKED_UP:6, DELIVERED:7})[order.status]
 function save() {
@@ -33,20 +34,6 @@ function log(role, text, source='') {
   }
   $('log').prepend(row)
   if ($('log').children.length > 30) $('log').lastChild.remove()
-}
-
-async function api(url, actor, body, extra={}) {
-  const headers = {...extra}
-  if (actor) headers.Authorization = 'Bearer '+actor.token
-  if (body) headers['Content-Type'] = 'application/json'
-  const response = await fetch(url,{method:body?'POST':'GET',headers,body:JSON.stringify(body)})
-  const data = await response.json()
-  if (!response.ok) {
-    const error = new Error(data.error?.message || 'Request failed')
-    error.status = response.status
-    throw error
-  }
-  return data
 }
 
 function error(e) {
@@ -121,9 +108,7 @@ async function connect() {
   const indicator = $('stream')
   indicator.textContent = 'Connecting'
   try {
-    const response = await fetch(path()+'/track',{
-      headers:{Authorization:'Bearer '+actors.customers[0].token},signal:controller.signal
-    })
+    const response = await api.track(actors.customers[0],order.id,controller.signal)
     if (!response.ok) throw new Error('Tracking failed ('+response.status+')')
     indicator.textContent = 'Live SSE'
     indicator.title = 'Disconnect tracking'
@@ -157,7 +142,7 @@ function disconnect() {
 
 async function ping(index, step) {
   const actor = actors.riders[index]
-  await api('/api/riders/'+actor.id+'/location',actor,point(route(index)[step]))
+  await api.ping(actor,point(route(index)[step]))
 }
 async function heartbeat() {
   if (!order || finished() || busy) return
@@ -169,7 +154,7 @@ async function offers() {
   if (busy || stage()!==4) return
   const id = order.id
   const results = await Promise.all(actors.riders.map(async (actor,index)=>{
-    const {offers} = await api('/api/riders/'+actor.id+'/offers',actor)
+    const {offers} = await api.offers(actor)
     const item = offers.find(o=>o.order_id===id)
     if (item) return {...item,index}
   }))
@@ -184,7 +169,7 @@ async function offers() {
 }
 
 async function status(target,actor) {
-  order = await api(path()+'/status',actor,{status:target})
+  order = await api.status(actor,order.id,target)
   log(actor===actors.restaurants[0]?'Restaurant':'Rider',titles[target],'POST /status')
 }
 
@@ -216,14 +201,14 @@ async function advance(cancel=false) {
       for (const name of names) $(name.toLowerCase()).style.visibility = 'visible'
     } else if (n===0) {
       const body = {restaurant_id:restaurant.id,total:34900,dropoff:point(stops[6])}
-      const create = ()=>api('/api/orders',customer,body,{'Idempotency-Key':key})
+      const create = ()=>api.create(customer,body,key)
       order = await create()
       connect()
       const retry = await create()
       if (retry.id!==order.id) throw new Error('Checkout retry created a duplicate')
       log('Customer','Order placed · retry returned the same ID','POST /orders')
     } else if (n===1) {
-      await api('/demo/orders/'+order.id+'/pay',customer,{})
+      await api.pay(customer,order.id)
       paid = true
       log('Payment','Signed webhook verified','POST /payments/webhook')
     } else if (n===2) await status('ACCEPTED',restaurant)
@@ -232,7 +217,7 @@ async function advance(cancel=false) {
       await status('READY',restaurant)
     } else if (n===4 && offer) {
       const {index,offer_id} = offer, actor = actors.riders[index]
-      await api('/api/riders/'+actor.id+'/offers/'+offer_id+'/accept',actor,{})
+      await api.accept(actor,offer_id)
       rider = index
       log('Rider',names[index]+' accepted the offer','POST /accept')
     } else if (n===5 && pos===3) await status('PICKED_UP',actors.riders[rider])
@@ -255,15 +240,15 @@ async function advance(cancel=false) {
 async function setup() {
   if (actors) {
     try {
-      await api('/api/actors/me',actors.customers[0])
-      if (order) order = await api(path(),actors.customers[0])
+      await api.identity(actors.customers[0])
+      if (order) order = await api.order(actors.customers[0],order.id)
     } catch(e) {
       if (e.status!==401 && e.status!==404) throw e
       sessionStorage.removeItem('demo')
       return location.reload()
     }
   } else {
-    actors = await api('/api/eval/actors',null,{customers:1,restaurants:1,riders:2,near:origin,rider_capacity:2})
+    actors = await api.actors({customers:1,restaurants:1,riders:2,near:origin,rider_capacity:2})
   }
   save()
   ready = true

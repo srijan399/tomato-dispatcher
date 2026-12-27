@@ -4,7 +4,7 @@ from uuid import UUID
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
-from backend.coordinates import Coordinates
+from backend.locations.coordinates import Coordinates
 
 
 async def upsert_location(
