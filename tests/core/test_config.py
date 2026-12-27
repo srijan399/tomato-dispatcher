@@ -27,3 +27,10 @@ def test_invalid_port(port):
 def test_empty_password():
     with pytest.raises(ValidationError, match="db_password"):
         Settings(_env_file=None, db_password="")
+
+
+def test_grading_requires_timezone():
+    with pytest.raises(ValidationError, match="eval_until"):
+        Settings(
+            _env_file=None, db_password="fixture", eval_until="2027-01-03T17:22:00"
+        )

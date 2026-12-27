@@ -22,12 +22,19 @@ async def authenticate(
     request: Request, signature: Annotated[str | None, Depends(signature_header)]
 ):
     settings = request.app.state.settings
-    if not settings.webhook_secret:
+    secret = settings.webhook_secret
+    if (
+        settings.eval_until
+        and settings.evaluation_active()
+        and settings.eval_webhook_secret
+    ):
+        secret = settings.eval_webhook_secret
+    if not secret:
         raise HTTPException(503)
     if len(request.headers.getlist("x-signature")) != 1 or not valid_signature(
         await request.body(),
         signature or "",
-        settings.webhook_secret.get_secret_value(),
+        secret.get_secret_value(),
         int(time()),
         settings.webhook_tolerance_seconds,
     ):

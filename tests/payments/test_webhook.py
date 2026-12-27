@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import hmac
 import json
+from datetime import UTC, datetime, timedelta
 from time import time
 from uuid import uuid4
 
@@ -185,3 +186,22 @@ async def test_webhook_docs(client):
     assert {"200", "400", "401", "404", "409", "422", "503"} <= operation[
         "responses"
     ].keys()
+
+
+async def test_grading_key_only_works_inside_window(app, client, event, monkeypatch):
+    settings = app.state.settings
+    grading_key = "public-fixture"
+    settings.eval_webhook_secret = SecretStr(grading_key)
+    request = signed(event, secret=grading_key)
+    deadline = datetime.now(UTC) + timedelta(minutes=5)
+    settings.eval_until = deadline
+    settings.eval_enabled = False
+    assert (await client.post(URL, **request)).status_code == 401
+    settings.eval_enabled = True
+    assert (await client.post(URL, **signed(event))).status_code == 401
+    assert (await client.post(URL, **request)).status_code == 200
+    assert (await client.post(URL, **request)).status_code == 409
+    monkeypatch.setattr("backend.core.config.time", deadline.timestamp)
+    assert (await client.post(URL, **request)).status_code == 401
+    # The restored normal signing key authenticates, then hits replay detection.
+    assert (await client.post(URL, **signed(event))).status_code == 409

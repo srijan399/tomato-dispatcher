@@ -19,6 +19,9 @@ bearer = HTTPBearer(scheme_name="BearerAuth", bearerFormat="JWT", auto_error=Fal
 
 def issue_token(actor: Actor, settings: Settings) -> str:
     now = int(time())
+    expires = now + settings.jwt_ttl_seconds
+    if settings.eval_enabled and settings.eval_until is not None:
+        expires = min(expires, int(settings.eval_until.timestamp()))
     return jwt.encode(
         {
             "sub": str(actor.id),
@@ -26,7 +29,7 @@ def issue_token(actor: Actor, settings: Settings) -> str:
             "iss": ISSUER,
             "aud": AUDIENCE,
             "iat": now,
-            "exp": now + settings.jwt_ttl_seconds,
+            "exp": expires,
         },
         settings.jwt_secret.get_secret_value(),
         algorithm="HS256",

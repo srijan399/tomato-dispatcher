@@ -23,7 +23,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = TomatoAPI(lifespan=lifespan, responses=ERROR_RESPONSES)
     app.state.settings = settings
     register_error_handlers(app)
-    register_routes(app, eval_enabled=(settings or FeatureFlags()).eval_enabled)
+    register_routes(app, eval_enabled=(settings or FeatureFlags()).evaluation_active())
     return app
 
 

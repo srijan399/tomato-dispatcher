@@ -21,8 +21,13 @@ services:
           property: connectionString
       - key: TOMATO_JWT_SECRET
         generateValue: true
+      # Temporary grading window for this disposable deployment only.
       - key: TOMATO_EVAL_ENABLED
-        value: "false"
+        value: "true"
+      - key: TOMATO_EVAL_UNTIL
+        value: "2027-01-03T17:22:00Z"
+      - key: TOMATO_EVAL_WEBHOOK_SECRET
+        value: "whsec_aiopen_r2_test"  # Public mock provider fixture from the brief
       - key: TOMATO_WEBHOOK_SECRET
         generateValue: true
       - key: GROQ_API_KEY

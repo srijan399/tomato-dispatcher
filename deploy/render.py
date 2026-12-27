@@ -7,8 +7,9 @@ import subprocess
 import uvicorn
 from psycopg.conninfo import conninfo_to_dict
 
+from backend.core.config import Settings
 from backend.dispatch.worker import run
-from backend.main import app
+from backend.main import create_app
 
 
 def prepare_database():
@@ -26,6 +27,11 @@ def prepare_database():
 
 
 async def serve():
+    settings = Settings()
+    # The public service never offers unlimited actor provisioning.
+    if settings.eval_until is None:
+        settings.eval_enabled = False
+    app = create_app(settings)
     server = uvicorn.Server(
         uvicorn.Config(
             app,

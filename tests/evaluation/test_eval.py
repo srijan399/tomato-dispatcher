@@ -1,5 +1,7 @@
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
+import jwt
 import pytest
 from httpx import ASGITransport, AsyncClient
 
@@ -160,3 +162,34 @@ async def test_failed_batch_rolls_back_every_actor(app, monkeypatch):
             "SELECT count(*) FROM actors WHERE id = ANY(%s)", (attempted,)
         )
         assert await cursor.fetchone() == (0,)
+
+
+async def test_grading_deadline_is_enforced_without_restart(
+    app, client, create_batch, monkeypatch
+):
+    settings = app.state.settings
+    deadline = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=5)
+    settings.eval_until = deadline
+    batch = await create_batch()
+    assert batch.status_code == 201
+    for actors in batch.json().values():
+        for actor in actors:
+            token = jwt.decode(
+                actor["token"],
+                settings.jwt_secret.get_secret_value(),
+                algorithms=["HS256"],
+                audience="tomato-api",
+            )
+            assert token["exp"] == int(deadline.timestamp())
+
+    monkeypatch.setattr("backend.core.config.time", deadline.timestamp)
+    assert (await client.post(URL, json=PAYLOAD)).status_code == 404
+    assert URL not in create_app(settings).openapi()["paths"]
+
+
+async def test_deadline_does_not_override_disabled_flag(monkeypatch):
+    monkeypatch.setenv("TOMATO_EVAL_ENABLED", "false")
+    monkeypatch.setenv(
+        "TOMATO_EVAL_UNTIL", (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    )
+    assert URL not in create_app().openapi()["paths"]

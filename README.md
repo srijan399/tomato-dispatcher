@@ -2,9 +2,15 @@
 
 FastAPI backend for food delivery, from checkout to live rider tracking.
 
+## Evaluation window
+
+The [Render Blueprint](render.yaml) enables disposable test accounts and the brief's public mock payment key until **3 January 2027 at 17:22 UTC**. The deadline applies on every request. Actor issuance stops, evaluation tokens expire and the private webhook key resumes automatically. Use synthetic orders only. To close the window early, set `TOMATO_EVAL_ENABLED=false` and redeploy.
+
+Run `uv run --locked python -m deploy.check_evaluator` after deployment. The expected codes are 201 for an empty actor batch, 404 for a correctly signed payment on a nonexistent order and 401 for tampered bytes. This probe leaves no test data.
+
 ## Mandatory checklist
 
-**7/7 implemented · 565 tests passed locally.** In a local simulation, 100 riders completed 300 orders in 119.06 s with zero duplicate assignments or capacity violations. Public deployment is pending.
+**7/7 implemented · 565 tests passed locally.** In a local simulation, 100 riders completed 300 orders in 119.06 s with zero duplicate assignments or capacity violations. Run the evaluator check below to verify the live configuration.
 
 | Requirement | How it works |
 | --- | --- |

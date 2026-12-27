@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.auth.actors import Actor, Role, insert_actors
@@ -11,7 +11,14 @@ from backend.auth.security import issue_token
 from backend.core.errors import ErrorResponse
 from backend.locations.coordinates import Coordinates
 
-router = APIRouter(tags=["Evaluation"])
+
+def require_evaluation(request: Request):
+    # Recheck the deadline even on processes that started before it passed.
+    if not request.app.state.settings.evaluation_active():
+        raise HTTPException(404)
+
+
+router = APIRouter(tags=["Evaluation"], dependencies=[Depends(require_evaluation)])
 Count = Annotated[int, Field(strict=True, ge=0, le=1000)]
 
 

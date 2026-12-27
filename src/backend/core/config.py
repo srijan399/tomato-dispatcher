@@ -1,6 +1,7 @@
+from time import time
 from typing import Literal
 
-from pydantic import AnyHttpUrl, Field, SecretStr, field_validator
+from pydantic import AnyHttpUrl, AwareDatetime, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -10,6 +11,12 @@ class FeatureFlags(BaseSettings):
     )
 
     eval_enabled: bool = False
+    eval_until: AwareDatetime | None = None
+
+    def evaluation_active(self) -> bool:
+        return self.eval_enabled and (
+            self.eval_until is None or time() < self.eval_until.timestamp()
+        )
 
 
 class Settings(FeatureFlags):
@@ -27,6 +34,7 @@ class Settings(FeatureFlags):
     jwt_ttl_seconds: int = Field(default=3600, gt=0)
 
     webhook_secret: SecretStr = SecretStr("")
+    eval_webhook_secret: SecretStr = SecretStr("")
     webhook_tolerance_seconds: int = Field(default=300, gt=0)
     dispatch_radius_m: int = Field(default=5000, gt=0)
 
