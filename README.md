@@ -2,6 +2,45 @@
 
 FastAPI backend for order dispatch and live delivery tracking.
 
+## Local delivery demo
+
+From the repository root in WSL or Linux with Docker Compose, Make, OpenSSL,
+curl, ss (iproute2) and uv installed, run one command.
+
+```sh
+make demo
+```
+
+Open [the simulator](http://127.0.0.1:8010/demo/) and click **Run demo**.
+The launcher starts a disposable PostGIS database, applies migrations and
+runs the API and async worker together. No frontend build or external map
+service is required. Stop with Ctrl+C to remove the demo database.
+
+Running `make demo` again prints the existing URL. If another service uses port 8010, run
+`make demo DEMO_PORT=8011` and visit [port 8011](http://127.0.0.1:8011/demo/).
+The launcher checks the port before starting Docker.
+
+- **Run demo** completes one accelerated delivery in about 25 seconds.
+  **Pause** lets you advance with the red button. The backend clock keeps
+  running while the controls are paused.
+- For a manual walkthrough, start with **Place order**. The page repeats
+  checkout with the same key, pays through the signed mock webhook and
+  uses separate customer, restaurant and rider tokens. Watch **Activity**
+  for the API responses and tracking events.
+- After **Mark food ready**, leave the first offer unanswered for 30 seconds
+  to see the worker offer it to the other rider. You can cancel before pickup.
+- Once assigned, click **Live SSE** to disconnect, advance the rider, then
+  click **Reconnect** to see the latest position and ETA. The illustration
+  uses simulated coordinates. The backend supplies the actual ETA.
+- Click **New order** after delivery or cancellation. Use one browser tab
+  per demo. A refresh restores the tab's demo session.
+
+The [demo launcher](demo/run.sh) uses fresh local secrets and a separate
+Compose project. The browser holds only demo credentials in session storage.
+The [mock payment provider](demo/app.py) signs the stored order amount
+server-side and invokes the same webhook as the evaluator. The simulator
+and payment helper are excluded from the production image and normal API.
+
 ## Local databases
 
 Run these commands from the repository root in Linux or WSL. Install Docker
@@ -189,17 +228,20 @@ HTTPS: unpaid acceptance blocked, paid order reached READY
 +1.01s data: tomato_test PostGIS 3.5.2 migration 013 queued=1 nearby=1 pending=1 attempts=1
 +2.01s data: tomato_test PostGIS 3.5.2 migration 013 queued=1 nearby=1 pending=1 attempts=1
 HTTPS: rider listed and accepted one offer, duplicate rejected
-HTTPS: READY queued once, one live offer and cancellation verified
-PASS: worker, migrated PostGIS and incremental SSE over HTTPS
+HTTPS: live assignment, pickup, movement and customer isolation OK
+HTTPS: reconnected with current ETA, waiting for 60s of silence
+HTTPS: heartbeat, stale location, recovery and delivery verified
+PASS: worker, PostGIS and customer SSE through Nginx over HTTPS
 ```
 
 A separate probe reports the queue size, nearby riders, live offers and
 committed attempts every second. The first sample can arrive before the worker
 commits. The rehearsal repeats READY, verifies one queued job and one live
 offer by the third sample, then lists and accepts it. It checks duplicate
-rejection before cancelling the order.
-The check reads three events through Nginx on a random loopback port and
-fails if they arrive together. Only the rehearsal mounts the probe code.
+rejection and opens two [customer streams](#live-customer-tracking). One
+order is cancelled and the other is delivered. The client checks isolation,
+reconnection and the 60-second location cutoff over loopback HTTPS.
+Only the rehearsal mounts the separate probe code.
 The normal image runs the API as a non-root user on `PORT` (default 8000).
 The rehearsal removes its containers and temporary certificate on exit.
 It leaves the local image, development database and regular test service intact.
@@ -563,12 +605,56 @@ in both orders, expiry during reassignment and another order taking an expired
 slot. If acceptance commits first, the restaurant can still cancel before
 pickup. Both requests can succeed with zero slots occupied at the end.
 
-## Tracking snapshots and change notifications
+## Live customer tracking
 
-Run `make migrate` before restarting the API. Migration 013 adds the triggers.
-The [snapshot query](src/backend/tracking/snapshot.py) and
-[listener](src/backend/tracking/events.py) are internal. The public customer
-SSE route is scheduled for task 7.3.
+Run `make migrate` before restarting the API. Migration 013 adds the notification
+triggers. Start `make run` and `make worker` in separate terminals. Use the
+customer token that placed the order and the UUID returned at checkout.
+
+```sh
+curl -N -i "http://127.0.0.1:8000/api/orders/$ORDER_ID/track" \
+  -H "Authorization: Bearer $CUSTOMER_TOKEN" \
+  -H "Accept: text/event-stream"
+```
+
+`GET /api/orders/{id}/track` has no request body. Only the owning customer
+can open the stream. A successful request returns HTTP 200 with
+`Content-Type: text/event-stream`. The [tracking endpoint](src/backend/tracking/api.py)
+sends a full `snapshot` first. Subsequent `update` events have the same JSON
+fields. Replace the displayed state with each event. For example, a rider
+moving towards drop-off might produce these frames.
+
+```text
+event: snapshot
+data: {"order_id":"cf26e144-1a91-4314-ad04-71da58ce69fb","status":"PICKED_UP","rider_id":"596253be-7992-4e00-ba86-9806c2bf9bbc","location":{"lat":12.933,"lng":77.601},"location_at":"2026-12-26T10:30:00Z","eta_seconds":222}
+
+event: update
+data: {"order_id":"cf26e144-1a91-4314-ad04-71da58ce69fb","status":"PICKED_UP","rider_id":"596253be-7992-4e00-ba86-9806c2bf9bbc","location":{"lat":12.9328,"lng":77.601},"location_at":"2026-12-26T10:30:05Z","eta_seconds":217}
+
+```
+
+- `location_at` is the database receipt time. Coordinates are decimal degrees.
+  `eta_seconds` is the estimated remaining travel time. An unknown value is `null`.
+- Ignore `: ping` comments sent after 15 seconds of inactivity. At 60 seconds
+  without a rider ping, an update clears location, location time and ETA.
+- After a disconnect, repeat the GET with a valid bearer token. Each connection
+  starts with current state. There is no event history or Last-Event-ID replay.
+- The server closes the stream at token expiry or after emitting DELIVERED
+  or CANCELLED. Stop reconnecting for a terminal order. For an expired token
+  reconnect using a fresh token. Browser clients can use streaming `fetch`
+  with an Authorization header. Keep tokens out of URLs.
+
+| HTTP status before streaming | JSON error code |
+| --- | --- |
+| 401 | `UNAUTHORIZED` for missing, invalid or expired credentials |
+| 403 | `FORBIDDEN` for a different customer or role |
+| 404 | `ORDER_NOT_FOUND` for an unknown order |
+| 422 | `VALIDATION_ERROR` for an invalid UUID |
+
+Run `make deploy-check` to exercise the real route over local HTTPS with
+two customers. It includes a full minute of rider silence. The check reads
+each frame before triggering the next action so buffered streams fail.
+Keep Nginx proxy buffering disabled as in [the local config](deploy/nginx.conf).
 
 ### Remaining travel time
 
@@ -608,7 +694,7 @@ Subscribe before reading the first snapshot. Clear the subscriber's signal
 before each read so a concurrent change can wake it again. Rapid updates can
 merge into one refresh. On listener reconnection, every subscriber refreshes
 from current state. A silent rider crossing the freshness cutoff produces no
-database write, so the stream must recheck freshness on a timer.
+database write, so the stream rechecks freshness on a timer.
 
 ```sh
 make migrate-test

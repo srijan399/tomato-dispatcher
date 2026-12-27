@@ -69,6 +69,7 @@ async def current_actor(
         actor = await get_actor(conn, actor_id)
     if actor is None or actor.role != role:
         raise unauthorized()
+    request.state.token_expires_at = int(claims["exp"])
     return actor
 
 

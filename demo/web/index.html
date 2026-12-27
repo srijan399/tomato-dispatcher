@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tomato Live · Delivery simulator</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script defer src="demo.js"></script>
+</head>
+<body>
+<header><div class="wrap bar">
+  <div class="brand"><svg viewBox="0 0 40 40" width="38" aria-hidden="true">
+    <path fill="#ee4332" d="M20 9C-4 2-4 37 20 37S44 2 20 9"/>
+    <path fill="#176749" d="M20 10Q17 3 25 1Q21 6 23 9L33 7L26 12L30 17L21 14L15 19L16 13L7 12L15 9L11 4Z"/>
+  </svg>Tomato <em>Live</em></div>
+  <span id="health" class="dot">Connecting</span>
+  <a href="/docs" target="_blank" rel="noopener">API docs ↗</a>
+</div></header>
+<main class="wrap">
+  <div class="bar heading"><h1>Delivery simulator</h1>
+    <button id="cancel" hidden>Cancel order</button>
+    <button id="run" disabled><span>▶</span> Run demo</button>
+  </div>
+  <div class="layout">
+    <section class="map card" aria-label="Delivery route">
+      <div class="canvas">
+        <svg viewBox="0 0 720 440" width="100%" role="img" aria-label="Illustrated route from Basil Pizza to the customer">
+          <image href="streets.svg" width="720" height="440"/>
+          <defs>
+            <g id="bike" fill="none" stroke="white" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="-9" cy="5" r="4"/><circle cx="9" cy="5" r="4"/>
+              <path d="M-9 5l6-10h-6m0 10H3l5-10M9 5L6-9H2M-13-2h8l4 7"/>
+            </g>
+            <g id="rider"><circle r="22" fill="white"/><circle r="18.5" fill="#263339"/><use href="#bike"/></g>
+          </defs>
+          <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+            <defs><path id="path" d="M94 285H192V162H400L484 246H603"/></defs>
+            <use href="#path" stroke="white" stroke-width="11"/>
+            <use href="#path" stroke="#ed4b35" stroke-width="5" stroke-dasharray="7 9" id="route"/>
+          </g>
+          <g class="pin" transform="translate(275 162)">
+            <path d="M-24-24a24 24 0 1 1 48 0Q24-12 0 5Q-24-12-24-24" fill="#e9422f" stroke="white" stroke-width="3"/>
+            <path d="M-9-22v10h18v-10M-12-23l3-9H9l3 9Q9-18 6-23Q3-18 0-23Q-3-18-6-23Q-9-18-12-23M-3-12v-6h6v6" fill="none" stroke="white" stroke-width="2.3" stroke-linejoin="round"/>
+            <rect x="-50" y="-84" width="100" height="28" rx="8"/><text y="-65">Basil Pizza</text>
+          </g>
+          <g class="pin" transform="translate(603 246)">
+            <path d="M-24-24a24 24 0 1 1 48 0Q24-12 0 5Q-24-12-24-24" fill="#263339" stroke="white" stroke-width="3"/>
+            <path d="M-12-23L0-34L12-23M-9-25v12h6v-7h6v7h6v-12" fill="none" stroke="white" stroke-width="2.5" stroke-linejoin="round"/>
+            <rect x="-46" y="-84" width="92" height="28" rx="8"/><text y="-65">Drop-off</text>
+          </g>
+          <g class="pin mover" id="mira" style="transform:translate(94px,285px)">
+            <use href="#rider"/><rect x="-29" y="28" width="58" height="25" rx="8"/><text y="46">Mira</text>
+          </g>
+          <g class="pin mover" id="arun" style="transform:translate(575px,84px)">
+            <use href="#rider"/><rect x="-29" y="28" width="58" height="25" rx="8"/><text y="46">Arun</text>
+          </g>
+        </svg>
+        <div class="city"><svg width="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M17 8Q17 13 10 19Q3 13 3 8a7 7 0 0 1 14 0Z"/><circle cx="10" cy="8" r="2.5"/></svg>Koramangala, Bengaluru</div>
+        <button id="stream" class="dot" hidden></button>
+      </div>
+      <div class="stats" aria-live="polite">
+        <div>Order status<strong id="status">Not placed</strong></div>
+        <div>Assigned rider<strong id="driver">—</strong></div>
+        <div>Delivery ETA<strong id="eta">—</strong></div>
+      </div>
+    </section>
+    <section class="card controls">
+      <div class="meal">
+        <svg viewBox="0 0 70 70" width="60" aria-hidden="true">
+          <circle cx="35" cy="36" r="33" fill="#d38439"/><circle cx="35" cy="34" r="32" fill="#f5bd68"/>
+          <circle cx="35" cy="34" r="27" fill="#df452c"/><circle cx="35" cy="34" r="24" fill="#ffda88"/>
+          <g fill="#fff4c7"><circle cx="23" cy="27" r="9"/><circle cx="46" cy="22" r="8"/><circle cx="42" cy="45" r="10"/></g>
+          <g fill="#da3c24"><circle cx="27" cy="18" r="5"/><circle cx="51" cy="36" r="6"/><circle cx="31" cy="49" r="6"/><circle cx="18" cy="37" r="5"/><circle cx="35" cy="30" r="5"/></g>
+          <path fill="#43834a" d="M19 24q10-2 12 8q-10 2-12-8M38 40q0-10 8-11q0 10-8 11M44 46q10-6 10 0q-4 8-10 0M38 20q-6-4 1-9q6 6-1 9"/>
+        </svg>
+        <div><h2>Margherita pizza</h2><span>Basil Pizza · 1 item</span></div><b>₹349</b>
+      </div>
+      <div class="bar label"><span>Order progress</span> <span id="order">New order</span></div>
+      <ol id="steps"></ol>
+      <button id="action" disabled>Place order →</button>
+      <div role="alert" id="error" hidden></div>
+    </section>
+  </div>
+  <section class="card activity">
+    <div class="bar"><h2>Activity</h2><span id="detail">Local demo</span></div>
+    <ol id="log" aria-live="polite"></ol>
+  </section>
+</main>
+</body>
+</html>

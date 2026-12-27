@@ -12,6 +12,7 @@ from backend.locations.api import router as location_router
 from backend.middleware import TomatoAPI
 from backend.order_api import router as order_router
 from backend.payments.api import router as payment_router
+from backend.tracking.api import router as tracking_router
 from backend.tracking.events import order_updates
 
 
@@ -32,6 +33,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(location_router)
     app.include_router(offer_router)
     app.include_router(order_router)
+    app.include_router(tracking_router)
     app.include_router(payment_router)
     if (settings or FeatureFlags()).eval_enabled:
         app.include_router(evaluation_router)

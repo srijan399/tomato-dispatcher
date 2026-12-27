@@ -7,6 +7,7 @@ import secrets
 import ssl
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
 from time import monotonic, time
@@ -14,6 +15,37 @@ from time import monotonic, time
 import httpx
 
 EVAL_WEBHOOK_SECRET = "whsec_aiopen_r2_test"
+
+
+@contextmanager
+def tracking(client, location, headers):
+    """Read each frame before causing the next change, so buffering fails the check."""
+    with client.stream(
+        "GET", location + "/track", headers=headers, timeout=20
+    ) as response:
+        response.raise_for_status()
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert response.headers["cache-control"] == "no-cache"
+        lines = response.iter_lines()
+
+        def read(event, status):
+            start = monotonic()
+            for line in lines:
+                if line == ": ping":
+                    assert next(lines) == ""
+                    assert monotonic() - start < 75, "Timed out waiting for order data"
+                    continue
+                assert line == f"event: {event}", line
+                data = json.loads(next(lines).removeprefix("data: "))
+                assert next(lines) == ""
+                assert location == f"/api/orders/{data['order_id']}"
+                assert data["status"] == status
+                if status in ("CANCELLED", "DELIVERED"):
+                    assert next(lines, None) is None
+                return data
+            raise AssertionError("Tracking closed before the expected event")
+
+        yield read
 
 
 def verify(client: httpx.Client):
@@ -146,20 +178,85 @@ def verify(client: httpx.Client):
         "offers": [{"order_id": order["id"], "offer_id": offer["offer_id"]}]
     }
     accept_url = f"{offers_url}/{offer['offer_id']}/accept"
-    accepted = client.post(accept_url, headers=rider_auth)
-    assert accepted.status_code == 200 and accepted.json() == offer
-    assert client.post(accept_url, headers=rider_auth).status_code == 409
-    assert client.get(offers_url, headers=rider_auth).json() == {"offers": []}
-    assert client.get(location, headers=headers).json()["status"] == "READY"
-    print("HTTPS: rider listed and accepted one offer, duplicate rejected", flush=True)
-    cancel = {"status": "CANCELLED"}
-    assert client.post(status_url, headers=restaurant, json=cancel).status_code == 200
-    assert client.post(status_url, headers=restaurant, json=cancel).status_code == 409
-    assert client.get(location, headers=headers).json()["status"] == "CANCELLED"
-    print(
-        "HTTPS: READY queued once, one live offer and cancellation verified", flush=True
+    denied = client.get(location + "/track", headers=other)
+    assert denied.status_code == 403 and denied.json()["error"]["code"] == "FORBIDDEN"
+    control = (
+        client.post(
+            "/api/orders", headers=other | {"Idempotency-Key": "second"}, json=checkout
+        )
+        .raise_for_status()
+        .headers["location"]
     )
-    print("PASS: worker, migrated PostGIS and incremental SSE over HTTPS")
+    with (
+        tracking(client, control, other) as unrelated,
+        tracking(client, location, customer_auth) as read,
+    ):
+        assert unrelated("snapshot", "PLACED")["rider_id"] is None
+        assert read("snapshot", "READY")["rider_id"] is None
+        accepted = client.post(accept_url, headers=rider_auth)
+        assert accepted.status_code == 200 and accepted.json() == offer
+        assigned = read("update", "READY")
+        assert assigned["rider_id"] == rider["id"] and assigned["eta_seconds"] > 0
+        assert client.post(accept_url, headers=rider_auth).status_code == 409
+        assert client.get(offers_url, headers=rider_auth).json() == {"offers": []}
+        assert client.get(location, headers=headers).json()["status"] == "READY"
+        print(
+            "HTTPS: rider listed and accepted one offer, duplicate rejected", flush=True
+        )
+
+        client.post(
+            status_url, headers=rider_auth, json={"status": "PICKED_UP"}
+        ).raise_for_status()
+        pickup = read("update", "PICKED_UP")
+        point = {"lat": 12.95, "lng": 77.60}
+        client.post(ping_url, headers=rider_auth, json=point).raise_for_status()
+        moved = read("update", "PICKED_UP")
+        assert moved["location"] == point
+        assert 0 < moved["eta_seconds"] < pickup["eta_seconds"]
+        # Any leaked update would appear before this customer's cancellation.
+        cancel = {"status": "CANCELLED"}
+        cancel_url = control + "/status"
+        assert (
+            client.post(cancel_url, headers=restaurant, json=cancel).status_code == 200
+        )
+        assert (
+            client.post(cancel_url, headers=restaurant, json=cancel).status_code == 409
+        )
+        assert client.get(control, headers=other).json()["status"] == "CANCELLED"
+        assert unrelated("update", "CANCELLED")["location"] is None
+        print(
+            "HTTPS: live assignment, pickup, movement and customer isolation OK",
+            flush=True,
+        )
+
+    point = {"lat": 12.93, "lng": 77.601}
+    start = monotonic()
+    client.post(ping_url, headers=rider_auth, json=point).raise_for_status()
+    with tracking(client, location, customer_auth) as read:
+        resumed = read("snapshot", "PICKED_UP")
+        assert resumed["location"] == point
+        assert 0 < resumed["eta_seconds"] < moved["eta_seconds"]
+        print(
+            "HTTPS: reconnected with current ETA, waiting for 60s of silence",
+            flush=True,
+        )
+        stale = read("update", "PICKED_UP")
+        assert 59 <= monotonic() - start < 70
+        assert stale["location"] is stale["location_at"] is stale["eta_seconds"] is None
+        client.post(
+            ping_url, headers=rider_auth, json=checkout["dropoff"]
+        ).raise_for_status()
+        assert read("update", "PICKED_UP")["eta_seconds"] == 0
+        client.post(
+            status_url, headers=rider_auth, json={"status": "DELIVERED"}
+        ).raise_for_status()
+        delivered = read("update", "DELIVERED")
+        assert delivered["eta_seconds"] == 0 and delivered["rider_id"] is None
+        print(
+            "HTTPS: heartbeat, stale location, recovery and delivery verified",
+            flush=True,
+        )
+    print("PASS: worker, PostGIS and customer SSE through Nginx over HTTPS")
 
 
 def main():

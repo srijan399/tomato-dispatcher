@@ -63,3 +63,7 @@ deploy-check:
 
 groq-check:
 	uv run --locked --env-file .env docker run --rm -i -e GROQ_API_KEY tomato-dispatcher:local python - < deploy/groq_check.py
+
+.PHONY: demo
+demo:
+	sh demo/run.sh

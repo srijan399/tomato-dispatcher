@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 440">
+<defs>
+ <pattern id="blocks" width="112" height="84" patternUnits="userSpaceOnUse">
+  <rect width="112" height="84" fill="#eeede7"/>
+  <path d="M0 0H112V84H0Z M0 40H112M64 0V40M32 40V84M89 40V84" fill="none" stroke="#fffefa" stroke-width="5"/>
+  <path d="M13 10H52V30H13ZM75 10H101V23H75ZM43 54H76V73H43Z" fill="#e8e7df"/>
+ </pattern>
+ <pattern id="side" width="185" height="98" patternUnits="userSpaceOnUse" patternTransform="rotate(-22)">
+  <rect width="185" height="98" fill="url(#blocks)"/>
+  <path d="M-3 48H188M70-3V100" fill="none" stroke="#fffefa" stroke-width="8"/>
+ </pattern>
+ <pattern id="trees" width="50" height="45" patternUnits="userSpaceOnUse">
+  <rect width="50" height="45" fill="#cde5bb"/>
+  <g fill="#acd399"><circle cx="17" cy="15" r="5"/><circle cx="23" cy="19" r="4"/><circle cx="41" cy="37" r="3"/></g>
+ </pattern>
+ <path id="roads" d="M-5 65H182L258 -5M-5 162H400L484 246H730M192 -5V365M-5 285H440L729 168M94 62V300M275 70V330M-10 422L740 124M354 0V162M575 -5V207M603 246V300M400 0V311M54 215H455M492 0V216M187 84H720M400 162L535 27V-5M360 325L462 442"/>
+</defs>
+<rect width="720" height="440" fill="url(#blocks)"/>
+<path d="M0 420L720 132V440H0Z" fill="url(#side)"/>
+<path d="M478 442Q461 397 529 376T604 328Q646 284 737 311V440Z" fill="#cbe3bd"/>
+<path d="M498 442Q490 407 550 389T620 342Q660 307 738 327V440Z" fill="#a7d7e7"/>
+<g fill="url(#trees)" stroke="#edf3da" stroke-width="3">
+ <rect x="-24" y="79" width="108" height="72" rx="8"/>
+ <rect x="202" y="227" width="63" height="47" rx="7"/>
+ <path d="M416 0H524L445 76H416Z"/>
+ <path d="M641 78V-4H730V126L660 153L641 124Z"/>
+ <path d="M72 440L103 386L168 362L195 440Z"/>
+ <path d="M467 266L543 237L573 312L498 342Z"/>
+</g>
+<path d="M498 440Q470 410 552 382T610 337Q640 305 735 319M460 277L514 290L523 332M645 54L677 84L723 79M0 135L55 114L85 121" fill="none" stroke="#fffff6" stroke-width="4"/>
+<use href="#roads" stroke="#deddd5" stroke-width="15" fill="none"/>
+<use href="#roads" stroke="#fffefa" stroke-width="12" fill="none"/>
+<path d="M-10 422L740 124M-5 65H182L258 -5M400 162L535 27V-5" fill="none" stroke="#fffefa" stroke-width="20"/>
+<path d="M-10 422L740 124M-5 65H182L258 -5M400 162L535 27V-5" fill="none" stroke="#f4dfb7" stroke-width="10"/>
+<g font-family="Arial,sans-serif" font-size="12" fill="#888c89" text-anchor="middle">
+ <text x="350" y="47" font-weight="bold" font-size="15" letter-spacing="3" fill="#a3a49c">5TH BLOCK</text>
+ <text x="98" y="193">12th Cross Rd</text>
+ <text transform="translate(149 228)rotate(-90)">6th Main Rd</text>
+ <text transform="translate(323 361)rotate(-22)">80 Feet Road</text>
+ <text transform="translate(305 402)rotate(-22)" font-weight="bold" font-size="15" letter-spacing="3" fill="#a3a49c">4TH BLOCK</text>
+ <text transform="translate(330 252)rotate(-90)">1st Main Rd</text>
+ <text transform="translate(492 127)rotate(-45)">7th Cross</text>
+ <text transform="translate(639 387)rotate(-15)" font-weight="bold" letter-spacing="1" fill="#538ea5">Lake</text>
+ <text x="622" y="33">16th Cross Rd</text>
+</g>
+</svg>
