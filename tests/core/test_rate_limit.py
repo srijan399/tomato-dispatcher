@@ -1,6 +1,7 @@
 import asyncio
 
 import pytest
+from pydantic import SecretStr
 
 from backend.core import rate_limit
 
@@ -52,7 +53,10 @@ async def test_support_has_a_separate_quota(client, auth):
     assert me.headers["RateLimit-Remaining"] == "1799"
 
 
-async def test_public_limits_are_independent(client, auth, monkeypatch):
+async def test_public_limits_are_independent(app, client, auth, monkeypatch):
+    monkeypatch.setattr(
+        app.state.settings, "webhook_secret", SecretStr("test-provider")
+    )
     for group in ("payment", "invalid_auth"):
         monkeypatch.setitem(rate_limit.LIMITS, group, 1)
     assert (await client.get(ME)).status_code == 401
