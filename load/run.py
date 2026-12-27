@@ -76,7 +76,7 @@ async def main(mode):
                     ready = await recover(api, worker)
                 else:
                     with worker(), worker():
-                        ready = await drive(api, smoke=mode == "load-smoke")
+                        ready = await drive(api, mode)
                 await audit(ready)
 
 

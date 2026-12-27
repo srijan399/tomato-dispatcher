@@ -1,6 +1,9 @@
 """Register feature routers and the health endpoint."""
 
-from fastapi import FastAPI
+import asyncio
+
+from fastapi import FastAPI, HTTPException, Request, Response
+from psycopg import Error as DatabaseError
 
 from backend.auth.api import router as auth_router
 from backend.dispatch.api import router as offer_router
@@ -26,3 +29,14 @@ def register_routes(app: FastAPI, *, eval_enabled: bool) -> None:
     @app.get("/")
     async def root():
         return {"message": "API running"}
+
+    @app.get("/health", responses={503: {"description": "Database unavailable"}})
+    async def health(request: Request, response: Response):
+        """Check API and database connectivity without exposing configuration."""
+        response.headers["Cache-Control"] = "no-store"
+        try:
+            async with asyncio.timeout(3), request.app.state.pool.connection() as conn:
+                await conn.execute("SELECT 1")
+        except (DatabaseError, TimeoutError):
+            raise HTTPException(503) from None
+        return {"status": "ok"}

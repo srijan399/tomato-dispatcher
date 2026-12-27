@@ -2,6 +2,8 @@
 
 FastAPI backend for food delivery, from checkout to live rider tracking.
 
+[Public API](https://tomato-dispatcher-demo.onrender.com/) · [OpenAPI docs](https://tomato-dispatcher-demo.onrender.com/docs) · [Architecture](ARCHITECTURE.md)
+
 ## Evaluation window
 
 The [Render Blueprint](render.yaml) enables disposable test accounts and the brief's public mock payment key until **3 January 2027 at 17:22 UTC**. The deadline applies on every request. Actor issuance stops, evaluation tokens expire and the private webhook key resumes automatically. Use synthetic orders only. To close the window early, set `TOMATO_EVAL_ENABLED=false` and redeploy.
@@ -10,7 +12,7 @@ Run `uv run --locked python -m deploy.check_evaluator` after deployment. The exp
 
 ## Mandatory checklist
 
-**7/7 implemented · 565 tests passed locally.** In a local simulation, 100 riders completed 300 orders in 119.06 s with zero duplicate assignments or capacity violations. Run the evaluator check below to verify the live configuration.
+**7/7 implemented locally.** In a local simulation, 100 riders completed 300 orders in 119.06 s with zero duplicate assignments or capacity violations. Live grading is pending.
 
 | Requirement | How it works |
 | --- | --- |
@@ -22,31 +24,48 @@ Run `uv run --locked python -m deploy.check_evaluator` after deployment. The exp
 | ✅ M6 · [Payments](src/backend/payments/api.py) | The webhook verifies HMAC-SHA256 over the timestamp and raw body, checks freshness and amount, and rejects duplicate events or payments. The restaurant can accept only after payment. |
 | ✅ M7 · [AI support](src/backend/support/api.py) | `POST /api/support/ask` accepts `order_id` and `question`. Groq selects a read-only tool. The server builds answers from current order facts, with a local fallback. Admins can inspect [delay reasons](src/backend/support/delays.py). |
 
-## Architecture
+## Run locally
 
-```mermaid
-flowchart TD
-    C[Customer] -->|Orders and tracking| A[FastAPI + auth]
-    R[Restaurant] -->|Food status| A
-    D[Rider] -->|Pings and offers| A
-    P[Payments] -->|Signed webhook| A
-    O[Admin] -->|Delays| A
-    A -->|Order and rider data| DB[(PostgreSQL + PostGIS)]
-    A -->|Queue on READY| Q[dispatch_jobs table]
-    Q -->|Lock due job| W[Async dispatch worker]
-    W -->|Reserve nearest rider| DB
-    W -->|Retry or retire job| Q
-    A -->|Subscribe| T[SSE tracking]
-    DB -->|Notify and refresh| T
-    T -->|Status, GPS and ETA| C
-    A -->|Question or delay| S[Support tools]
-    S -->|Question + tools| G[Groq]
-    G -->|Tool selection| S
-    DB -->|Order facts| S
-    S -->|Answer or report| A
+Use Linux or WSL with Docker Compose v2, Make, OpenSSL, curl, iproute2 and uv.
+For a disposable walkthrough, run `make demo` and open [the simulator](http://127.0.0.1:8010/demo/). Ctrl+C removes the demo database.
+
+For the regular API, copy the [environment template](.env.example) once. Fill in the two database passwords, JWT secret and webhook secret with separate random values. Groq is optional.
+
+```sh
+test -e .env || cp .env.example .env
+openssl rand -hex 32  # repeat separately for each required value
+# Save those values in .env before continuing.
+uv sync --locked
+make migrate
+make run
 ```
 
-The queue is a PostgreSQL table. The worker runs separately from HTTP requests. Riders poll for offers, then confirm pickup and delivery through the API. Tracking and support run inside the API process.
+Run `make worker` in a second terminal. Open [local API docs](http://127.0.0.1:8000/docs). See [ARCHITECTURE.md](ARCHITECTURE.md) for the diagram, data model and trade-offs.
+
+### Test logins
+
+Test actors use short-lived JWTs. On an isolated local database, start the API with `TOMATO_EVAL_ENABLED=true make run` and create one batch.
+
+```sh
+curl -fsS http://127.0.0.1:8000/api/eval/actors \
+  -H 'Content-Type: application/json' \
+  -d '{"riders":2,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}'
+```
+
+Use a returned token in Swagger **Authorize** or `Authorization: Bearer <token>`. The hook never issues admin credentials. The public demo accepts evaluator requests only during the grading window.
+
+### Verification and extras
+
+- **G1** · `make test` includes [dispatch race tests](tests/dispatch/test_races.py). Run `make check` for lint and formatting.
+- **G2** · `make simulate` creates 200 orders and 100 moving riders. `make load-test` runs the 300-order workload. `make recovery-test` checks expiry during worker downtime.
+- **Bonus** · Route batching, surge-aware assignment and rate limiting remain open. Two available slots alone do not constitute route batching.
+
+### AI usage log
+
+| Stage | Assistance and verification |
+| --- | --- |
+| Design and implementation | Codex assisted with the schema, API, dispatch, SSE, demo, deployment and documentation. Verification includes pytest against PostGIS, HTTP simulations and a browser walkthrough. |
+| Runtime support | Groq selects read-only tools for delivery questions. Live sample questions and offline tests cover incorrect calls, outages and fabricated answers. |
 
 ## Folders
 
@@ -60,5 +79,5 @@ The queue is a PostgreSQL table. The worker runs separately from HTTP requests. 
 | [migrations/](migrations/) · [docker/](docker/) | Versioned SQL · local database initialization and checks. |
 | [demo/](demo/) | Run `make demo` for the [local simulator](http://127.0.0.1:8010/demo/) and [OpenAPI docs](http://127.0.0.1:8010/docs). |
 | [tests/](tests/) · [.github/workflows/](.github/workflows/) | Feature and concurrency tests · CI checks. |
-| [load/](load/) | Isolated HTTP load and recovery checks via `make load-smoke`, `make load-test` and `make recovery-test`. |
+| [load/](load/) | Isolated HTTP load, capacity audits and recovery checks. |
 | [deploy/](deploy/) | Docker, HTTPS and Groq checks, plus the [Render Free](render.yaml) startup script. |

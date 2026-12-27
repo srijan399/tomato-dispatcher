@@ -1,0 +1,21 @@
+name: Render health
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Offset from the top of the hour to reduce scheduling delays.
+    - cron: "3,13,23,33,43,53 * * * *"
+
+permissions: {}
+
+jobs:
+  health:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify the deployed API and PostgreSQL
+        shell: bash
+        run: |
+          curl --fail --silent --show-error --connect-timeout 10 --max-time 75 \
+            --retry 1 --retry-delay 3 https://tomato-dispatcher-demo.onrender.com/health \
+            | jq -se 'length == 1 and .[0].status == "ok"'

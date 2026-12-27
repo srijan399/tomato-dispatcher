@@ -7,8 +7,12 @@ from load.api import DispatchClient
 from load.audit import latency
 
 
-async def drive(api: DispatchClient, *, smoke: bool):
-    riders, orders = (10, 20) if smoke else (100, 300)
+async def drive(api: DispatchClient, mode: str):
+    riders, orders, timeout = {
+        "load-smoke": (10, 20, 25),
+        "simulate": (100, 200, 120),
+        "load-test": (100, 300, 120),
+    }[mode]
     actors = await api.actors(riders, orders)
     restaurant = actors["restaurants"][0]
     fleet = actors["riders"]
@@ -55,7 +59,7 @@ async def drive(api: DispatchClient, *, smoke: bool):
             )
 
     print(f"Starting {orders} orders, {riders} riders, capacity 2")
-    async with asyncio.timeout(25 if smoke else 120), asyncio.TaskGroup() as group:
+    async with asyncio.timeout(timeout), asyncio.TaskGroup() as group:
         for i, rider in enumerate(fleet):
             group.create_task(ride(i, rider))
         for i, customer in enumerate(actors["customers"]):

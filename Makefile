@@ -68,6 +68,6 @@ groq-check:
 demo:
 	sh demo/run.sh
 
-.PHONY: load-test load-smoke recovery-test
-load-test load-smoke recovery-test:
+.PHONY: load-test load-smoke simulate recovery-test
+load-test load-smoke simulate recovery-test:
 	sh load/run.sh $@
