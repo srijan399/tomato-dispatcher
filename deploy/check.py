@@ -44,6 +44,17 @@ def verify(client: httpx.Client):
         assert me.json() == {"id": actor["id"], "role": role}
     print("HTTPS: evaluation actors and bearer authentication OK", flush=True)
 
+    rider = actors["riders"][0]
+    ping_url = f"/api/riders/{rider['id']}/location"
+    rider_auth = {"Authorization": f"Bearer {rider['token']}"}
+    for lng in (77.59, 77.591):
+        point = {"lat": 12.97, "lng": lng}
+        ping = client.post(ping_url, headers=rider_auth, json=point)
+        assert ping.status_code == 200 and ping.json() == {"updated": True}
+    customer_auth = {"Authorization": f"Bearer {actors['customers'][0]['token']}"}
+    assert client.post(ping_url, headers=customer_auth, json=point).status_code == 403
+    print("HTTPS: rider location updates and ownership checks OK", flush=True)
+
     checkout = {
         "restaurant_id": actors["restaurants"][0]["id"],
         "total": 1299,

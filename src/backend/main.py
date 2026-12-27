@@ -7,6 +7,7 @@ from backend.config import FeatureFlags, Settings
 from backend.database import create_pool
 from backend.errors import ERROR_RESPONSES, register_error_handlers
 from backend.evaluation import router as evaluation_router
+from backend.locations.api import router as location_router
 from backend.middleware import TomatoAPI
 from backend.order_api import router as order_router
 from backend.payments.api import router as payment_router
@@ -24,6 +25,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.settings = settings
     register_error_handlers(app)
     app.include_router(auth_router)
+    app.include_router(location_router)
     app.include_router(order_router)
     app.include_router(payment_router)
     if (settings or FeatureFlags()).eval_enabled:

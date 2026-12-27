@@ -128,13 +128,14 @@ The deployment check prints output like this. Event times and versions can vary.
 ```text
 HTTPS: health, docs and OpenAPI OK
 HTTPS: evaluation actors and bearer authentication OK
+HTTPS: rider location updates and ownership checks OK
 HTTPS: order creation, replay and conflict OK
 HTTPS: order retrieval and ownership checks OK
 HTTPS: signed payment, tampering and replay checks OK
 HTTPS: unpaid acceptance blocked, paid order reached READY
-+0.00s data: tomato_test PostGIS 3.5.2 migration 007 due_jobs=1
-+1.01s data: tomato_test PostGIS 3.5.2 migration 007 due_jobs=1
-+2.01s data: tomato_test PostGIS 3.5.2 migration 007 due_jobs=1
++0.00s data: tomato_test PostGIS 3.5.2 migration 008 due_jobs=1
++1.01s data: tomato_test PostGIS 3.5.2 migration 008 due_jobs=1
++2.01s data: tomato_test PostGIS 3.5.2 migration 008 due_jobs=1
 HTTPS: READY queued once and cancellation verified
 PASS: worker, migrated PostGIS and incremental SSE over HTTPS
 ```
@@ -346,6 +347,58 @@ The following example abbreviates IDs and tokens.
   "customers": [{"id": "...", "token": "..."}]
 }
 ```
+
+## Rider location pings
+
+Send `POST /api/riders/{id}/location` every five seconds with the rider UUID,
+that rider's bearer token and JSON containing numeric `lat` (−90 to 90) and
+`lng` (−180 to 180), inclusive. Only the authenticated rider can update their
+own location. The server supplies the receipt time.
+
+Run `make migrate`, then `TOMATO_EVAL_ENABLED=true make run` locally. In a second
+terminal, this example creates one test rider and sends two positions.
+
+```sh
+uv run --locked python - <<'PY'
+import time
+import httpx
+
+with httpx.Client(base_url="http://127.0.0.1:8000") as client:
+    response = client.post("/api/eval/actors", json={
+        "riders": 1, "restaurants": 0, "customers": 0,
+        "near": {"lat": 12.97, "lng": 77.59}, "rider_capacity": 2,
+    })
+    rider = response.raise_for_status().json()["riders"][0]
+    headers = {"Authorization": f"Bearer {rider['token']}"}
+    url = f"/api/riders/{rider['id']}/location"
+    for index, lng in enumerate((77.59, 77.591)):
+        if index:
+            time.sleep(5)
+        r = client.post(url, headers=headers, json={"lat": 12.97, "lng": lng})
+        print(rider["id"], r.status_code, r.json())
+PY
+```
+
+Expect two `200` responses with `{"updated":true}`. Migration 008 keeps one
+row per rider in `rider_locations`. PostgreSQL timestamps each write when its
+statement starts. If a newer or equally recent ping has already won, the
+older write leaves the row unchanged and returns `200 {"updated":false}`.
+Even a stationary rider refreshes `received_at` with each newer ping.
+
+| Status | Reason |
+| --- | --- |
+| 400 | Malformed JSON |
+| 401 | Missing or invalid bearer token |
+| 403 | Wrong role or another rider's UUID |
+| 422 | Invalid UUID, missing or out-of-range coordinates, wrong types or extra fields |
+
+The [route](src/backend/locations/api.py) validates the caller and the
+[location store](src/backend/locations/store.py) writes the latest position.
+PostGIS creates the geography point with longitude first. Freshness filtering
+and indexed proximity search are separate Phase 5 tasks.
+
+Run `make migrate-test` then `uv run --locked pytest -q tests/locations`
+to check ingestion. Use `make deploy-check` for a disposable HTTPS run.
 
 ## Order model and placement history
 
