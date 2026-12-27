@@ -21,6 +21,7 @@ signature_header = APIKeyHeader(
 async def authenticate(
     request: Request, signature: Annotated[str | None, Depends(signature_header)]
 ):
+    request.app.state.limiter.check(request, "payment")
     settings = request.app.state.settings
     secret = settings.webhook_secret
     if (

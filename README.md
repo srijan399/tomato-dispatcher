@@ -58,7 +58,13 @@ Use a returned token in Swagger **Authorize** or `Authorization: Bearer <token>`
 
 - **G1** · `make test` includes [dispatch race tests](tests/dispatch/test_races.py). Run `make check` for lint and formatting.
 - **G2** · `make simulate` creates 200 orders and 100 moving riders. `make load-test` runs the 300-order workload. `make recovery-test` checks expiry during worker downtime.
-- **Bonus** · Route batching, surge-aware assignment and rate limiting remain open. Two available slots alone do not constitute route batching.
+- **Bonus** · [Rate limiting](src/backend/core/rate_limit.py) is enabled. Route batching and surge-aware assignment remain open.
+
+### Rate limits
+
+Each actor gets 1,800 API requests per minute and a separate 60 support requests. Opening an SSE stream counts once. Per client IP, the evaluator allows 600 batches per minute, the webhook allows 1,200 requests and invalid bearer authentication allows 300 attempts. Health and docs are exempt.
+
+Check `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (seconds). On HTTP 429, wait the seconds in `Retry-After` before retrying. Run `uv run --locked pytest -q tests/core/test_rate_limit.py` after `make migrate-test` to verify locally.
 
 ### AI usage log
 

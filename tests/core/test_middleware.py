@@ -70,6 +70,14 @@ async def test_ids_and_cors_on_all_responses(browser):
         assert (
             "x-request-id" in response.headers["access-control-expose-headers"].lower()
         )
+        exposed = response.headers["access-control-expose-headers"].lower()
+        for name in (
+            "ratelimit-limit",
+            "ratelimit-reset",
+            "ratelimit-remaining",
+            "retry-after",
+        ):
+            assert name in exposed
         assert "access-control-allow-credentials" not in response.headers
     assert len(ids) == 4
 

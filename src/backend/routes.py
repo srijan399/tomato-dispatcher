@@ -14,17 +14,37 @@ from backend.payments.api import router as payment_router
 from backend.support.api import router as support_router
 from backend.tracking.api import router as tracking_router
 
+RATE_LIMIT_RESPONSE = {
+    "description": "Rate limit exceeded. Retry after the indicated seconds.",
+    "headers": {
+        name: {"schema": {"type": "integer"}}
+        for name in (
+            "Retry-After",
+            "RateLimit-Limit",
+            "RateLimit-Remaining",
+            "RateLimit-Reset",
+        )
+    },
+    "content": {
+        "application/json": {"schema": {"$ref": "#/components/schemas/ErrorResponse"}}
+    },
+}
+
 
 def register_routes(app: FastAPI, *, eval_enabled: bool) -> None:
-    app.include_router(auth_router)
-    app.include_router(location_router)
-    app.include_router(offer_router)
-    app.include_router(order_router)
-    app.include_router(tracking_router)
-    app.include_router(payment_router)
-    app.include_router(support_router)
+    routers = [
+        auth_router,
+        location_router,
+        offer_router,
+        order_router,
+        tracking_router,
+        payment_router,
+        support_router,
+    ]
     if eval_enabled:
-        app.include_router(evaluation_router)
+        routers.append(evaluation_router)
+    for router in routers:
+        app.include_router(router, responses={429: RATE_LIMIT_RESPONSE})
 
     @app.get("/")
     async def root():

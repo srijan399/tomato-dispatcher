@@ -76,6 +76,10 @@ PostgreSQL notifications wake the API after commit. SSE sends an ownership-filte
 
 Groq selects `get_order_status` or `get_delay_reason`. The server checks ownership, reads current facts and formats the answer. The model cannot choose another order or supply customer-facing status text. A local read-only tool handles unavailable or malformed provider responses. Without a promised arrival time the system describes observed waits and leaves unsupported causes unknown.
 
+### How does rate limiting affect dispatch?
+
+The API counts requests in fixed one-minute windows in memory. Each verified JWT subject gets an independent quota, so one simulator can drive many riders from one address. Public endpoints use the client address reported by the server, which can be shared behind a proxy. Counters reset on restart. Multiple API processes would need a shared counter for a global limit.
+
 ## Operational limits
 
 The [scheduled check](.github/workflows/health.yml) requests `GET /health` every ten minutes. It verifies API and database connectivity only. GitHub may delay scheduled runs. The free Render instance can still sleep or restart. The [local simulator](load/driver.py) compresses delivery time to four seconds and exercises dispatch through HTTP. Its timings are local measurements.

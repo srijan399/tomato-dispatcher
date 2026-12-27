@@ -49,10 +49,9 @@ async def current_actor(
     request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer)],
 ) -> Actor:
-    if not credentials or len(request.headers.getlist("authorization")) != 1:
-        raise unauthorized()
-
     try:
+        if not credentials or len(request.headers.getlist("authorization")) != 1:
+            raise jwt.InvalidTokenError
         claims = jwt.decode(
             credentials.credentials,
             request.app.state.settings.jwt_secret.get_secret_value(),
@@ -64,8 +63,11 @@ async def current_actor(
         actor_id = UUID(claims["sub"])
         role = Role(claims["role"])
     except (jwt.InvalidTokenError, ValueError, TypeError, OverflowError):
+        request.app.state.limiter.check(request, "invalid_auth")
         raise unauthorized() from None
 
+    group = "support" if request.scope["route"].path == "/api/support/ask" else "actor"
+    request.app.state.limiter.check(request, group, actor_id)
     async with request.app.state.pool.connection() as conn:
         actor = await get_actor(conn, actor_id)
     if actor is None or actor.role != role:

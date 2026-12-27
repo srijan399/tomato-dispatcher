@@ -12,10 +12,11 @@ from backend.core.errors import ErrorResponse
 from backend.locations.coordinates import Coordinates
 
 
-def require_evaluation(request: Request):
+async def require_evaluation(request: Request):
     # Recheck the deadline even on processes that started before it passed.
     if not request.app.state.settings.evaluation_active():
         raise HTTPException(404)
+    request.app.state.limiter.check(request, "evaluation")
 
 
 router = APIRouter(tags=["Evaluation"], dependencies=[Depends(require_evaluation)])

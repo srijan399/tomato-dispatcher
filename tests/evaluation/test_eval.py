@@ -6,6 +6,7 @@ import pytest
 from httpx import ASGITransport, AsyncClient
 
 from backend.auth.actors import get_actor, insert_actors
+from backend.core import rate_limit
 from backend.core.config import FeatureFlags
 from backend.main import create_app
 
@@ -53,6 +54,15 @@ async def test_disabled_hook_has_no_route(monkeypatch):
         for body in (PAYLOAD, {}):
             response = await c.post(URL, json=body)
             assert response.status_code == 404
+
+
+async def test_actor_batch_charged_once_per_request(create_batch, monkeypatch):
+    monkeypatch.setattr(rate_limit, "monotonic", lambda: 10)
+    monkeypatch.setitem(rate_limit.LIMITS, "evaluation", 1)
+    first = await create_batch()
+    assert first.status_code == 201
+    assert first.headers["RateLimit-Remaining"] == "0"
+    assert (await create_batch()).status_code == 429
 
 
 async def test_exact_contract_and_usable_tokens(app, client, create_batch, caplog):
